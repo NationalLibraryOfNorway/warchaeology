@@ -6,7 +6,7 @@ toolchain go1.27.3
 
 require (
 	github.com/awesome-gocui/gocui v1.1.0
-	github.com/blevesearch/bleve/v2 v2.6.3
+	github.com/blevesearch/bleve/v2 v2.6.4
 	github.com/dgraph-io/badger/v4 v4.9.6
 	github.com/jackc/puddle/v2 v2.2.4
 	github.com/jlaffaye/ftp v0.2.4
