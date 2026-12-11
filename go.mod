@@ -14,7 +14,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/nationallibraryofnorway/gowarc/v3 v3.2.1
 	github.com/nationallibraryofnorway/whatwg-url v0.9.1
-	github.com/spf13/afero v1.15.0
+	github.com/spf13/afero v1.16.1
 	github.com/spf13/cast v1.10.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
