@@ -537,12 +537,16 @@ func TestWACZStoredKeyReplayAndMutation(t *testing.T) {
 	for _, handler := range []http.Handler{h, opts.directHandler(reader)} {
 		index := httptest.NewRecorder()
 		handler.ServeHTTP(index, httptest.NewRequestWithContext(ctx, "GET", "/archives/cdx?output=json&url="+original, nil))
-		var fields map[string]any
+		var fields struct {
+			Filename string `json:"orig.filename"`
+			Offset   string `json:"orig.offset"`
+			Length   string `json:"orig.length"`
+		}
 		if err := json.Unmarshal(index.Body.Bytes(), &fields); err != nil {
 			t.Fatal(err)
 		}
-		filename, ok := fields["orig.filename"].(string)
-		if !ok || fields["orig.offset"] != "0" || fields["orig.length"] != "5" {
+		filename := fields.Filename
+		if filename == "" || fields.Offset != "0" || fields.Length != "5" {
 			t.Fatalf("donor location: %v", fields)
 		}
 		response := httptest.NewRecorder()

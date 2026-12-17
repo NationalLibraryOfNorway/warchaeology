@@ -5,8 +5,10 @@ package keyvalue
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -39,15 +41,6 @@ func NewReportGenerator(g index.ReportGenerator) (*ReportGenerator, error) {
 		ReportGenerator: g,
 	}, nil
 }
-
-// func decode(any interface{}) (*structpb.Struct, error) {
-// 	var dataMap map[string]interface{}
-// 	err := mapstructure.Decode(any, &dataMap)
-// 	if err != nil {
-// 		return nil, err
-// 	}
-// 	return structpb.NewStruct(dataMap)
-// }
 
 func mapRequestToStructPb(req index.Request) (*structpb.Struct, error) {
 	searchReq, ok := req.(*api.SearchRequest)
@@ -105,6 +98,9 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 		report.Data = reportData
 
 		defer func() {
+			if err == nil {
+				err = ctx.Err()
+			}
 			if err != nil {
 				report.Error = err.Error()
 				report.Status = schema.Report_FAILED
@@ -133,7 +129,6 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 			resp                       CdxResponse
 			key                        CdxKey
 			cdx                        *schema.Cdx
-			target, prevTarget         string
 			surtDomain, prevSurtDomain string
 			ts, prevTs                 time.Time
 			path, prevPath             string
@@ -141,6 +136,47 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 			ok                         bool
 		)
 
+		// Group by normalized URL and timestamp. Ports and query ordering can
+		// interleave captures of the same URL, so sort the selected results.
+		orderedKeys := index.NewSorter("", false)
+		defer func() { err = errors.Join(err, orderedKeys.Close()) }()
+		targets := make(map[string]struct{})
+		countKey := func(key CdxKey) {
+			// Update surtDomain
+			prevSurtDomain = surtDomain
+			surtDomain = key.Domain()
+
+			if surtDomain != prevSurtDomain {
+				// Increment number of domains
+				reportData.NrOfDomains++
+
+				// Update target
+				domain := deSurtDomain(surtDomain)
+				target, domainErr := publicsuffix.EffectiveTLDPlusOne(domain)
+				if domainErr != nil {
+					slog.Warn("failed to get effective tld plus one", "domain", domain)
+					target = domain
+				}
+				targets[target] = struct{}{}
+			}
+
+			prevPath = path
+			path = key.Path()
+
+			prevTs = ts
+			ts = key.Time()
+
+			// Count immediate redirects on the same host as one homepage capture.
+			if path == "/" && (prevPath != path || surtDomain != prevSurtDomain || ts.Sub(prevTs).Abs() > 5*time.Second) {
+				reportData.NrOfTargetCaptures++
+			}
+
+			// Different path or domain means new url
+			// (deliberately ignoring scheme, port and userinfo).
+			if path != prevPath || surtDomain != prevSurtDomain {
+				reportData.NrOfUrls++
+			}
+		}
 		updateCount := 0
 		tick := time.NewTicker(r.UpdateInterval)
 		defer tick.Stop()
@@ -181,53 +217,8 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 				return
 			}
 
-			// Update surtDomain
-			prevSurtDomain = surtDomain
-			surtDomain = key.Domain()
-
-			if surtDomain != prevSurtDomain {
-				// Increment number of domains
-				reportData.NrOfDomains++
-
-				// Update target
-				domain := deSurtDomain(surtDomain)
-				prevTarget = target
-				target, err = publicsuffix.EffectiveTLDPlusOne(domain)
-				if err != nil {
-					slog.Warn("failed to get effective tld plus one", "domain", domain)
-					err = nil
-					target = domain
-				}
-				if prevTarget != target {
-					// Increment number of targets
-					reportData.NrOfTargets++
-				}
-			}
-
-			prevPath = path
-			path = key.Path()
-
-			prevTs = ts
-			ts = key.Time()
-
-			// A target capture is a capture of a url with path "/"
-			if path == "/" {
-				// Same domain and path within 5 seconds
-				// is not counted as a new target capture
-				// to avoid counting immediate redirects.
-				if prevPath == path &&
-					surtDomain == prevSurtDomain &&
-					ts.Sub(prevTs) <= 5*time.Second {
-					// Count immediate redirects as a single target capture.
-				} else {
-					reportData.NrOfTargetCaptures++
-				}
-			}
-
-			// Different path or domain means new url
-			// (deliberately ignoring scheme, port and userinfo).
-			if path != prevPath || surtDomain != prevSurtDomain {
-				reportData.NrOfUrls++
+			if err = orderedKeys.Add(ctx, reportKey(key)); err != nil {
+				return
 			}
 
 			// Group content type by mime type
@@ -244,7 +235,27 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 				reportData.RecordLength += uint64(length)
 			}
 		}
+		err = orderedKeys.ForEach(ctx, func(k string) error {
+			countKey(CdxKey(k))
+			return nil
+		})
+		reportData.NrOfTargets = uint64(len(targets))
 	}()
 
 	return initial, nil
+}
+
+// reportKey keeps the SURT path and timestamp and removes any explicit port.
+func reportKey(key CdxKey) string {
+	urlKey, tail, _ := strings.Cut(string(key), " ")
+	stamp, _, _ := strings.Cut(tail, " ")
+	authority, path, hasPath := strings.Cut(urlKey, ")")
+	if hasPath {
+		if _, port, err := net.SplitHostPort(authority); err == nil {
+			if _, err := strconv.ParseUint(port, 10, 16); err == nil {
+				urlKey = strings.TrimSuffix(authority, ":"+port) + ")" + path
+			}
+		}
+	}
+	return urlKey + " " + stamp
 }

@@ -83,11 +83,16 @@ func TestVirtualArchiveRangeAndCDX(t *testing.T) {
 				t.Fatalf("%d %s", w.Code, w.Body.String())
 			}
 			line := strings.SplitN(strings.TrimSpace(w.Body.String()), " ", 3)
-			var fields map[string]any
+			var fields struct {
+				Filename string `json:"filename"`
+			}
 			if e = json.Unmarshal([]byte(line[2]), &fields); e != nil {
 				t.Fatal(e)
 			}
-			filename := fields["filename"].(string)
+			filename := fields.Filename
+			if filename == "" {
+				t.Fatal("missing archive filename")
+			}
 			if strings.Contains(filename, "wacz") || strings.Contains(filename, root) {
 				t.Fatalf("container leaked: %s", filename)
 			}

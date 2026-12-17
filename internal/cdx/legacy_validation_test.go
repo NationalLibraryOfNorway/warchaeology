@@ -12,7 +12,7 @@ func TestLegacyLineRejectsUnreadableFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	for field, value := range map[string]string{"url": "-", "filename": "", "orig.offset": "-1", "orig.length": "invalid"} {
-		fields, err := Properties(c)
+		fields, err := CDXJProperties(c)
 		if err != nil {
 			t.Fatal(err)
 		}

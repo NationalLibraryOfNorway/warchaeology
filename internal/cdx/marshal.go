@@ -15,7 +15,7 @@ type Pywb struct{ *schema.Cdx }
 func (p Pywb) MarshalCdxj() ([]byte, error) { return Line(p.Cdx) }
 
 func (p Pywb) MarshalJSON() ([]byte, error) {
-	m, e := Properties(p.Cdx)
+	m, e := CDXJProperties(p.Cdx)
 	if e != nil {
 		return nil, e
 	}

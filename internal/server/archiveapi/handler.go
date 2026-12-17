@@ -42,19 +42,19 @@ func New(db *cdxstore.DB, options cdx.HTTPQueryOptions) http.Handler {
 		options.ResultLimit = 10000
 	}
 	mux := http.NewServeMux()
-	options.Transform = func(ctx context.Context, c *cdx.Capture, fields map[string]any) error {
+	options.ResolveFilenames = func(ctx context.Context, c *cdx.Capture, names *cdx.ArchiveFilenames) error {
 		id := cdxstore.ArchiveID(c.GetSource())
-		fields["filename"] = VirtualFilename(id, c.GetGeneration(), c.GetFilename())
-		if filename, ok := fields["orig.filename"].(string); ok && filename != "" && filename != "-" {
+		names.Capture = VirtualFilename(id, c.GetGeneration(), c.GetFilename())
+		if filename := names.Original; filename != "" && filename != "-" {
 			if filename == c.GetFilename() {
-				fields["orig.filename"] = fields["filename"]
+				names.Original = names.Capture
 				return nil
 			}
 			donor, err := db.PackageDonor(ctx, c.GetSource(), filename)
 			if err != nil {
 				return err
 			}
-			fields["orig.filename"] = VirtualFilename(cdxstore.ArchiveID(donor.GetPath()), donor.Generation, donor.GetName())
+			names.Original = VirtualFilename(cdxstore.ArchiveID(donor.GetPath()), donor.Generation, donor.GetName())
 		}
 		return nil
 	}

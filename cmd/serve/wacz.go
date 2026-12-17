@@ -66,17 +66,22 @@ func (o *ServeOptions) directHandler(reader *wacz.Reader) http.Handler {
 		resultLimit = 10000
 	}
 	mux.HandleFunc("GET /cdx", directCDX(cdx.CDXHandlerWithLimits(reader, scanLimit, resultLimit)))
-	mux.HandleFunc("GET /archives/cdx", directCDX(cdx.HTTPQueryOptions{ScanLimit: scanLimit, ResultLimit: resultLimit, Transform: func(_ context.Context, c *cdx.Capture, fields map[string]any) error {
-		fields["filename"] = archiveapi.VirtualFilename(reader.MemberID(c.GetSource()), reader.Generation(), c.GetSource())
-		if filename, ok := fields["orig.filename"].(string); ok && filename != "" && filename != "-" {
-			member, err := reader.ResolveMember(filename)
-			if err != nil {
-				return err
+	options := cdx.HTTPQueryOptions{
+		ScanLimit:   scanLimit,
+		ResultLimit: resultLimit,
+		ResolveFilenames: func(_ context.Context, c *cdx.Capture, names *cdx.ArchiveFilenames) error {
+			names.Capture = archiveapi.VirtualFilename(reader.MemberID(c.GetSource()), reader.Generation(), c.GetSource())
+			if filename := names.Original; filename != "" && filename != "-" {
+				member, err := reader.ResolveMember(filename)
+				if err != nil {
+					return err
+				}
+				names.Original = archiveapi.VirtualFilename(reader.MemberID(member), reader.Generation(), member)
 			}
-			fields["orig.filename"] = archiveapi.VirtualFilename(reader.MemberID(member), reader.Generation(), member)
-		}
-		return nil
-	}}.Handler(reader)))
+			return nil
+		},
+	}
+	mux.HandleFunc("GET /archives/cdx", directCDX(options.Handler(reader)))
 	mux.HandleFunc("GET /archives/{id}/{generation}/{name}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		file, err := reader.OpenMember(id)

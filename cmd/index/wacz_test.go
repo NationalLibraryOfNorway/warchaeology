@@ -72,9 +72,12 @@ func TestWACZImportAndRetrieve(t *testing.T) {
 	n := 0
 	e = db.Scan(t.Context(), "", "", func(c *cdx.Capture) error {
 		n++
-		var src map[string]any
+		var src filewalker.Source
 		if e := json.Unmarshal([]byte(c.GetSource()), &src); e != nil {
 			return e
+		}
+		if len(src.Roots) != 1 || src.Roots[0] != name || src.Path != "/archive/"+fixture.Name {
+			return fmt.Errorf("unexpected archive locator: %+v", src)
 		}
 		rec, e := (loader.FileStorageLoader{}).RecordByStorageRef(t.Context(), c.GetRef())
 		if e != nil {
@@ -371,7 +374,7 @@ func TestWACZLongURLPolicies(t *testing.T) {
 	for _, size := range []int{10, 59999, 60000, 60001, 100000, 100000} {
 		key := strings.Repeat("x", size-1) + string(rune('a'+len(keys)))
 		keys = append(keys, key)
-		row := map[string]any{"url": "https://example.org/", "filename": fixture.Name, "offset": "0", "length": "1", "method": "POST", "requestBody": "x=" + strings.Repeat("a", 100000)}
+		row := map[string]string{"url": "https://example.org/", "filename": fixture.Name, "offset": "0", "length": "1", "method": "POST", "requestBody": "x=" + strings.Repeat("a", 100000)}
 		b, err := json.Marshal(row)
 		if err != nil {
 			t.Fatal(err)

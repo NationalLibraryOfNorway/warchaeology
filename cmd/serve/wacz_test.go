@@ -45,12 +45,14 @@ func TestDirectWACZRoutes(t *testing.T) {
 		return w
 	}
 	cdx := request(http.MethodGet, "/archives/cdx?url=https://example.com/&output=json", "")
-	var result map[string]any
+	var result struct {
+		Filename string `json:"filename"`
+	}
 	if err := json.Unmarshal(cdx.Body.Bytes(), &result); err != nil || cdx.Code != http.StatusOK {
 		t.Fatalf("lookup: %d %s %v", cdx.Code, cdx.Body, err)
 	}
-	raw, ok := result["filename"].(string)
-	if !ok {
+	raw := result.Filename
+	if raw == "" {
 		t.Fatalf("missing virtual filename: %v", result)
 	}
 	path := "/archives/" + raw

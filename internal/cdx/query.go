@@ -39,9 +39,18 @@ type BlockSource interface {
 	ScanPage(context.Context, string, string, int, int, func(*Capture) error) (int, error)
 }
 type QueryState struct {
-	Scanned, Returned int
-	Truncated         bool
+	Scanned   int  `json:"scanned"`
+	Returned  int  `json:"returned"`
+	Truncated bool `json:"truncated"`
 }
+
+// consoleStatus is the final NDJSON item emitted after a console query.
+type consoleStatus struct {
+	QueryState
+	OverflowSkipped bool   `json:"overflowSkipped,omitzero"`
+	Error           string `json:"error,omitempty"`
+}
+
 type OrderedQuerySource interface {
 	ScanOrdered(context.Context, Query, func(*Capture) error) error
 }
@@ -260,7 +269,10 @@ func (q Query) Accept(c *Capture) bool {
 	if q.To != "" && ts > q.To+strings.Repeat("9", 14-len(q.To)) {
 		return false
 	}
-	m, e := Properties(c)
+	if len(q.Filters) == 0 {
+		return true
+	}
+	m, e := CDXJProperties(c)
 	if e != nil {
 		return false
 	}
@@ -314,9 +326,12 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 	var pending *Capture
 	last := ""
 	hasLast := false
-	collapseKey := func(c *Capture) string {
+	collapseKey := func(c *Capture) (string, error) {
 		field, width, _ := strings.Cut(q.Collapse, ":")
-		m, _ := Properties(c)
+		m, err := CDXJProperties(c)
+		if err != nil {
+			return "", err
+		}
 		m["timestamp"] = timestamp.Format14(c.GetSts().AsTime())
 		m["urlkey"] = c.GetSsu()
 		value := fmt.Sprint(m[fieldAlias(field)])
@@ -324,11 +339,14 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 		if n > 0 && len(value) > n {
 			value = value[:n]
 		}
-		return value
+		return value, nil
 	}
 	if q.Collapse != "" {
 		send = func(c *Capture) error {
-			k := collapseKey(c)
+			k, err := collapseKey(c)
+			if err != nil {
+				return err
+			}
 			if hasLast && k == last {
 				if q.CollapseTo == collapseLast {
 					pending = c
@@ -503,7 +521,8 @@ type HTTPQueryOptions struct {
 	ScanLimit, ResultLimit int
 	Console                bool
 	ScanInline             func(context.Context, string, string, func(*Capture) error) error
-	Transform              func(context.Context, *Capture, map[string]any) error
+	// ResolveFilenames rewrites archive locations for replay output.
+	ResolveFilenames func(context.Context, *Capture, *ArchiveFilenames) error
 }
 
 func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
@@ -544,13 +563,22 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 		wrote := false
 		ctx := r.Context()
 		pages, e := q.Run(ctx, src, func(c *Capture) error {
-			m, e := Properties(c)
+			m, e := CDXJProperties(c)
 			if e != nil {
 				return e
 			}
-			if o.Transform != nil {
-				if e := o.Transform(ctx, c, m); e != nil {
-					return e
+			if o.ResolveFilenames != nil {
+				before := m.Filenames()
+				after := before
+				if err := o.ResolveFilenames(ctx, c, &after); err != nil {
+					return err
+				}
+				// Preserve absent, placeholder and extension values unless the backend rewrites them.
+				if before.Capture != after.Capture {
+					m["filename"] = after.Capture
+				}
+				if before.Original != after.Original {
+					m["orig.filename"] = after.Original
 				}
 			}
 			if IsLegacy(q.Output) {
@@ -568,7 +596,7 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 				m["timestamp"] = ts
 			}
 			if len(q.Fields) > 0 {
-				selected := map[string]any{}
+				selected := CDXJFields{}
 				for _, f := range q.Fields {
 					if v, ok := m[f]; ok {
 						selected[f] = v
@@ -588,14 +616,11 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 			return e
 		})
 		if o.Console {
-			status := map[string]any{"scanned": q.State.Scanned, "returned": q.State.Returned, "truncated": q.State.Truncated}
-			if q.scanInline != nil {
-				status["overflowSkipped"] = true
-			}
+			status := consoleStatus{QueryState: *q.State, OverflowSkipped: q.scanInline != nil}
 			if e != nil {
-				status["error"] = e.Error()
+				status.Error = e.Error()
 			}
-			_ = json.MarshalEncode(jsontext.NewEncoder(w), []any{status})
+			_ = json.MarshalEncode(jsontext.NewEncoder(w), []consoleStatus{status})
 			return
 		}
 		if e != nil {

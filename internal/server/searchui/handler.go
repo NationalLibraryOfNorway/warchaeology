@@ -13,23 +13,38 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/blevesearch/bleve/v2/search"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/fulltext"
 )
 
 //go:embed assets/*
 var assets embed.FS
 
+// searchStatus describes which search and replay features are available to the console.
+type searchStatus struct {
+	Enabled         bool             `json:"enabled"`
+	PlaybackURLBase string           `json:"playbackUrlBase,omitempty"`
+	Indexing        *fulltext.Status `json:"indexing,omitzero"`
+}
+
+// searchResponse combines the visible page with counts for the full query.
+type searchResponse struct {
+	Hits          search.DocumentMatchCollection `json:"hits"`
+	TotalEstimate uint64                         `json:"totalEstimate"`
+	Timeline      fulltext.Timeline              `json:"timeline"`
+	Offset        int                            `json:"offset"`
+	Limit         int                            `json:"limit"`
+}
+
 // New owns no index resources; the server must close its index after handlers drain.
 func New(index *fulltext.Index, syncer *fulltext.Synchronizer, playbackURLBase string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /search/status", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		status := map[string]any{"enabled": index != nil}
-		if playbackURLBase != "" {
-			status["playbackUrlBase"] = playbackURLBase
-		}
+		status := searchStatus{Enabled: index != nil, PlaybackURLBase: playbackURLBase}
 		if syncer != nil {
-			status["indexing"] = syncer.Status()
+			indexing := syncer.Status()
+			status.Indexing = &indexing
 		}
 		_ = json.MarshalEncode(jsontext.NewEncoder(w), status)
 	})
@@ -81,6 +96,7 @@ func New(index *fulltext.Index, syncer *fulltext.Synchronizer, playbackURLBase s
 			http.Error(w, "search unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		// A replacement or deletion can make a hit obsolete before Bleve is updated.
 		if syncer != nil {
 			visible := result.Hits[:0]
 			for _, hit := range result.Hits {
@@ -97,12 +113,12 @@ func New(index *fulltext.Index, syncer *fulltext.Synchronizer, playbackURLBase s
 			http.Error(w, "timeline unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		_ = json.MarshalEncode(jsontext.NewEncoder(w), map[string]any{
-			"hits":          result.Hits,
-			"totalEstimate": result.Total,
-			"timeline":      timeline,
-			"offset":        req.Offset,
-			"limit":         limit,
+		_ = json.MarshalEncode(jsontext.NewEncoder(w), searchResponse{
+			Hits:          result.Hits,
+			TotalEstimate: result.Total,
+			Timeline:      timeline,
+			Offset:        req.Offset,
+			Limit:         limit,
 		})
 	})
 	files, _ := fs.Sub(assets, "assets")

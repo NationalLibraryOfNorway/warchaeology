@@ -35,7 +35,7 @@ func TestLegacyProfiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			m, err := Properties(c)
+			m, err := CDXJProperties(c)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -51,7 +51,7 @@ func TestLegacyProfiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err := Properties(c)
+		m, err := CDXJProperties(c)
 		if err != nil || m["length"] != length {
 			t.Fatal(m, err)
 		}
@@ -186,7 +186,7 @@ func TestWalkIndexRetainsReplayFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range captures {
-		fields, err := Properties(c)
+		fields, err := CDXJProperties(c)
 		if err != nil {
 			t.Fatal(err)
 		}

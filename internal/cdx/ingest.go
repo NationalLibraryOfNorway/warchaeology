@@ -70,23 +70,39 @@ var exactNumbers = json.WithUnmarshalers(json.UnmarshalFromFunc(func(d *jsontext
 	return errors.ErrUnsupported
 }))
 
+type rowMode int
+
+const (
+	ingestRow  rowMode = iota // Recompute the key and store only extension properties.
+	indexedRow                // Validate the original URL but retain the supplied key.
+	replayRow                 // Keep the wire object and the supplied key.
+	zipnumRow                 // Like replay, but archive locations may be absent.
+)
+
+// ParseLine reads a zipnum row. Sparse rows can participate in queries without
+// archive locations. When present, numbers must fit the same bounds as in replay.
+func ParseLine(line []byte) (*Capture, error) {
+	return parseCaptureLine(line, zipnumRow)
+}
+
 // ParseIngestLine deliberately ignores the supplied key. Extension numbers are
 // kept as jsontext.Value until their original decimal representation is marshaled.
 func ParseIngestLine(line []byte) (*Capture, error) {
-	return parseCaptureLine(line, false, false)
+	return parseCaptureLine(line, ingestRow)
 }
 
 // ParseIndexedLine validates an embedded capture while retaining its stored lookup key.
 func ParseIndexedLine(line []byte) (*Capture, error) {
-	return parseCaptureLine(line, true, false)
+	return parseCaptureLine(line, indexedRow)
 }
 
 // ParseReplayLine keeps the original JSON object and accepts pywb's unknown status.
 func ParseReplayLine(line []byte) (*Capture, error) {
-	return parseCaptureLine(line, true, true)
+	return parseCaptureLine(line, replayRow)
 }
 
-func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
+func parseCaptureLine(line []byte, mode rowMode) (*Capture, error) {
+	replay := mode == replayRow || mode == zipnumRow
 	parts := bytes.SplitN(line, []byte(" "), 3)
 	if len(parts) != 3 || len(parts[0]) == 0 || len(parts[1]) != 14 {
 		return nil, fmt.Errorf("expected CDXJ key timestamp JSON object")
@@ -95,7 +111,7 @@ func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid timestamp: %w", err)
 	}
-	var m map[string]any
+	var m CDXJFields
 	if err = json.Unmarshal(parts[2], &m, exactNumbers); err != nil {
 		return nil, fmt.Errorf("invalid CDXJ JSON object: %w", err)
 	}
@@ -127,7 +143,7 @@ func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
 			*f.p, _ = m[f.k].(string)
 			continue
 		}
-		if *f.p, err = text(f.k, f.required); err != nil {
+		if *f.p, err = text(f.k, f.required && mode != zipnumRow); err != nil {
 			return nil, err
 		}
 	}
@@ -152,13 +168,13 @@ func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
 		delete(m, k)
 		return n, nil
 	}
-	if c.Offset, err = integer("offset", true); err != nil {
+	if c.Offset, err = integer("offset", mode != zipnumRow); err != nil {
 		return nil, err
 	}
 	if m["length"] == "-" {
 		c.Rle = -1
 		delete(m, "length")
-	} else if c.Rle, err = integer("length", true); err != nil {
+	} else if c.Rle, err = integer("length", mode != zipnumRow); err != nil {
 		return nil, err
 	}
 	if m["status"] == "-" {
@@ -169,7 +185,7 @@ func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
 		return nil, fmt.Errorf("invalid status")
 	}
 	c.Hsc = int32(status)
-	if retainKey {
+	if mode != ingestRow {
 		if !replay {
 			if err = validateCaptureURL(c.GetUri(), c.GetMethod(), c.GetRequestBody()); err != nil {
 				return nil, err

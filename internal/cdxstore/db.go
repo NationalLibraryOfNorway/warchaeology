@@ -439,23 +439,44 @@ func queryFromRequest(req index.Request) index.Query {
 	return q
 }
 
+// Capabilities describes the lookup and storage features advertised by a catalogue.
+type Capabilities struct {
+	Format                   string `json:"format"`
+	IndexOnly                bool   `json:"indexOnly"`
+	RecordIDLookup           bool   `json:"recordIDLookup"`
+	NativeContent            bool   `json:"nativeContent"`
+	CompleteRecordIDCoverage bool   `json:"completeRecordIDCoverage"`
+	Writable                 bool   `json:"writable"`
+}
+
+// Stats is the collection summary returned by the captures API.
+type Stats struct {
+	Captures     int64        `json:"captures"`
+	Capabilities Capabilities `json:"capabilities"`
+}
+
+// IndexOnly reports whether the catalogue contains only capture index entries.
 func (d *DB) IndexOnly() bool { return d.indexOnly }
-func (d *DB) Capabilities() map[string]any {
-	return map[string]any{
-		"format":                   d.kv.catalogueFormat(),
-		"indexOnly":                d.indexOnly,
-		"recordIDLookup":           !d.indexOnly,
-		"nativeContent":            !d.indexOnly,
-		"completeRecordIDCoverage": false,
-		"writable":                 !d.readOnly,
+
+// Capabilities reports which operations the open database supports.
+func (d *DB) Capabilities() Capabilities {
+	return Capabilities{
+		Format:                   d.kv.catalogueFormat(),
+		IndexOnly:                d.indexOnly,
+		RecordIDLookup:           !d.indexOnly,
+		NativeContent:            !d.indexOnly,
+		CompleteRecordIDCoverage: false,
+		Writable:                 !d.readOnly,
 	}
 }
-func (d *DB) Stats(ctx context.Context) (map[string]any, error) {
-	n, e := d.count(ctx)
-	if e != nil {
-		return nil, e
+
+// Stats reads the stored capture count and includes the catalogue's capabilities.
+func (d *DB) Stats(ctx context.Context) (Stats, error) {
+	n, err := d.count(ctx)
+	if err != nil {
+		return Stats{}, err
 	}
-	return map[string]any{"captures": n, "capabilities": d.Capabilities()}, nil
+	return Stats{Captures: n, Capabilities: d.Capabilities()}, nil
 }
 
 func (d *DB) count(ctx context.Context) (int64, error) {

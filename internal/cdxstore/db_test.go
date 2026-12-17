@@ -332,7 +332,7 @@ func TestReindexSameOffsetPreservesCaptureCount(t *testing.T) {
 		}
 	}
 	stats, err := db.Stats(t.Context())
-	if err != nil || stats["captures"] != int64(2) {
+	if err != nil || stats.Captures != int64(2) {
 		t.Fatalf("stats = %v, error = %v", stats, err)
 	}
 	rows := 0
@@ -481,7 +481,7 @@ func TestLegacyInlineAndOverflowCoexist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.Capabilities()["format"] != formatVersion {
+	if d.Capabilities().Format != formatVersion {
 		t.Fatal("old catalogue marked as upgraded")
 	}
 	newer := proto.CloneOf(legacy)
@@ -580,5 +580,183 @@ func TestReportUnknownLengths(t *testing.T) {
 		if data := report.GetData(); data.GetNrOfRecords() != uint64(i+1) || data.GetRecordLength() != want {
 			t.Errorf("report for %d captures: %v", i+1, data)
 		}
+	}
+}
+
+func TestReportCaptureCountsAcrossSortOrders(t *testing.T) {
+	db, err := Open(t.Context(), Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	for _, stamp := range []string{"20250101000000", "20250101000004", "20250102000000"} {
+		var decoder index.RowDecoder
+		c, err := decoder.Decode([]byte("org,example)/ "+stamp+" https://example.org/ text/plain 200 - - - 1 0 a.warc"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, order := range []string{"", "reverse", "closest"} {
+		req, err := api.Parse(map[string][]string{"url": {"https://example.org/"}, "sort": {order}, "closest": {"20250102"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := db.CreateReport(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for r.GetStatus() != schema.Report_COMPLETED {
+			if r.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+				t.Fatal(r)
+			}
+			time.Sleep(time.Millisecond)
+			r, err = db.GetReport(t.Context(), r.GetId())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := r.GetData().GetNrOfTargetCaptures(); got != 2 {
+			t.Errorf("order %q: %d target captures, want 2", order, got)
+		}
+	}
+}
+
+func TestReportGroupsNondefaultPort(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder index.RowDecoder
+	for _, row := range []string{
+		"unused 20250101000000 https://example.org/ text/plain 200 - - - 1 0 a.warc",
+		"unused 20250101000001 https://example.org:8080/ text/plain 200 - - - 1 1 a.warc",
+		"unused 20250101000002 https://sub.example.org/ text/plain 200 - - - 1 2 a.warc",
+	} {
+		c, err := decoder.Decode([]byte(row), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := api.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := db.CreateReport(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for report.GetStatus() != schema.Report_COMPLETED {
+		if report.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+			t.Fatal(report)
+		}
+		time.Sleep(time.Millisecond)
+		report, err = db.GetReport(ctx, report.GetId())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data := report.GetData(); data.GetNrOfUrls() != 2 || data.GetNrOfDomains() != 2 || data.GetNrOfTargets() != 1 || data.GetNrOfTargetCaptures() != 2 {
+		t.Fatalf("expected two URLs, two domains, one target, and two homepage captures: %+v", data)
+	}
+}
+
+func TestCanceledReportDoesNotComplete(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder index.RowDecoder
+	c, err := decoder.Decode([]byte("unused 20250101000000 https://example.org/ text/plain 200 - - - 1 0 a.warc"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WriteCapture(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	req, err := api.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		db.visibility.Lock()
+		report, err := db.CreateReport(ctx, req)
+		if err == nil {
+			err = db.CancelReport(ctx, report.GetId())
+		}
+		db.visibility.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for report.GetStatus() != schema.Report_COMPLETED && report.GetStatus() != schema.Report_FAILED {
+			if time.Now().After(deadline) {
+				t.Fatal(report)
+			}
+			time.Sleep(time.Millisecond)
+			report, err = db.GetReport(ctx, report.GetId())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if report.GetStatus() != schema.Report_FAILED || !strings.Contains(report.GetError(), context.Canceled.Error()) {
+			t.Fatalf("expected report to fail with cancellation, got %v", report)
+		}
+	}
+}
+
+func TestReportCountsDistinctRegistrableTargets(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder index.RowDecoder
+	for _, row := range []string{
+		"unused 20250101000000 https://a.amazonaws.com/ text/plain 200 - - - 1 0 a.warc",
+		"unused 20250101000001 https://bucket.s3.amazonaws.com/ text/plain 200 - - - 1 1 a.warc",
+		"unused 20250101000002 https://z.amazonaws.com/ text/plain 200 - - - 1 2 a.warc",
+	} {
+		c, err := decoder.Decode([]byte(row), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := api.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := db.CreateReport(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for report.GetStatus() != schema.Report_COMPLETED {
+		if report.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+			t.Fatal(report)
+		}
+		time.Sleep(time.Millisecond)
+		report, err = db.GetReport(ctx, report.GetId())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := report.GetData().GetNrOfTargets(); got != 2 {
+		t.Fatalf("target count = %d, want 2 (amazonaws.com and bucket.s3.amazonaws.com)", got)
 	}
 }

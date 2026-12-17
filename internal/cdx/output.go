@@ -97,11 +97,11 @@ func (o *Output) WriteCapture(ctx context.Context, c *Capture) error {
 	var b []byte
 	var e error
 	if IsLegacy(o.format) {
-		var fields map[string]any
-		fields, e = Properties(c)
-		if e == nil {
-			b, e = LegacyLine(c, fields, o.format)
+		fields, err := CDXJProperties(c)
+		if err != nil {
+			return err
 		}
+		b, e = LegacyLine(c, fields, o.format)
 	} else {
 		b, e = Line(c)
 	}

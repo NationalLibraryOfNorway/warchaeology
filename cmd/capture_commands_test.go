@@ -1525,7 +1525,7 @@ func TestFulltextRejectsBeforeIngestion(t *testing.T) {
 		t.Fatal(err, after.String())
 	}
 	stats, err := db.Stats(t.Context())
-	if err != nil || stats["captures"] != int64(1) {
+	if err != nil || stats.Captures != int64(1) {
 		t.Fatal(err, stats)
 	}
 }

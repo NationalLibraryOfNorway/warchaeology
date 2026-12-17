@@ -165,14 +165,13 @@ type mountedWARCs struct {
 	path string
 }
 
-func (m mountedWARCs) matchesOriginal(ctx context.Context, fields map[string]any, donor *cdx.Capture) bool {
-	name, _ := fields["orig.filename"].(string)
-	if fields["mime"] != donor.GetMct() || name == "-" || !filepath.IsLocal(filepath.FromSlash(name)) {
+// matchesOriginal checks whether the row points to the donor or a byte-equivalent copy.
+func (m mountedWARCs) matchesOriginal(ctx context.Context, original *pywbOriginal, donor *cdx.Capture) bool {
+	if original == nil || original.mime != donor.GetMct() {
 		return false
 	}
-	offset, offsetErr := cdxNumber(fields["orig.offset"])
-	length, lengthErr := cdxNumber(fields["orig.length"])
-	if offsetErr != nil || lengthErr != nil || offset < 0 || length <= 0 {
+	name, offset, length := original.filename, original.offset, original.length
+	if name == "-" || !filepath.IsLocal(filepath.FromSlash(name)) || offset < 0 || length <= 0 {
 		return false
 	}
 	if name == donor.GetFilename() && offset == donor.GetOffset() && length == donor.GetRle() {

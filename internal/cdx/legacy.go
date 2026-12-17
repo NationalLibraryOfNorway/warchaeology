@@ -69,7 +69,7 @@ func (d *RowDecoder) Decode(line []byte, upload bool) (*Capture, error) {
 	if (len(cols) != 11 && len(cols) != 14) || (d.columns != 0 && d.columns != len(cols)) {
 		return nil, fmt.Errorf("expected 11 or 14 CDX columns, got %d", len(cols))
 	}
-	m := make(map[string]any)
+	m := make(map[string]string)
 	for i, v := range cols[2:] {
 		k := legacyFields[i]
 		if err := validateLegacyField(k, v); err != nil {
@@ -85,7 +85,11 @@ func (d *RowDecoder) Decode(line []byte, upload bool) (*Capture, error) {
 		return nil, err
 	}
 	row := []byte(cols[0] + " " + cols[1] + " " + string(obj))
-	c, err := parseCaptureLine(row, !upload, !upload)
+	mode := replayRow
+	if upload {
+		mode = ingestRow
+	}
+	c, err := parseCaptureLine(row, mode)
 	if err == nil && (upload || d.recoverRequest) {
 		err = recoverLegacyRequest(c, cols[0])
 		if err == nil && !upload && c.GetMethod() != "" {
@@ -162,7 +166,8 @@ func validateLegacyField(key, value string) error {
 	return nil
 }
 
-func LegacyLine(c *Capture, m map[string]any, format string) ([]byte, error) {
+// LegacyLine renders the supported CDXJ properties in legacy column order.
+func LegacyLine(c *Capture, m CDXJFields, format string) ([]byte, error) {
 	fields := legacyFields
 	if format == "cdx11" {
 		fields = fields[:9]

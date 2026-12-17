@@ -131,11 +131,33 @@ func MediaType(contentType string) string {
 	return contentType
 }
 
-func Properties(c *Capture) (map[string]any, error) {
-	m := make(map[string]any)
+// CDXJFields holds a wire object, including arbitrary producer-defined JSON values.
+type CDXJFields map[string]any
+
+// ArchiveFilenames are the capture and optional donor names exposed to replay clients.
+type ArchiveFilenames struct {
+	Capture  string
+	Original string
+}
+
+// Filenames extracts string locations without changing missing or non-string properties.
+func (fields CDXJFields) Filenames() ArchiveFilenames {
+	capture, _ := fields["filename"].(string)
+	original, _ := fields["orig.filename"].(string)
+	return ArchiveFilenames{Capture: capture, Original: original}
+}
+
+// CDXJProperties builds the CDXJ object for output and field selection. Replay rows
+// retain their complete wire object (identified by the url field). Other captures
+// combine their extension fields with values from the typed protobuf record.
+func CDXJProperties(c *Capture) (CDXJFields, error) {
+	m := make(CDXJFields)
 	if len(c.GetExtraJson()) > 0 {
 		if err := json.Unmarshal(c.GetExtraJson(), &m, exactNumbers); err != nil {
 			return nil, err
+		}
+		if m == nil {
+			return nil, fmt.Errorf("expected CDXJ property object")
 		}
 		if _, complete := m["url"]; complete {
 			return m, nil
@@ -159,15 +181,13 @@ func Properties(c *Capture) (map[string]any, error) {
 	m["filename"] = c.GetFilename()
 	if c.GetMethod() != "" {
 		m["method"] = c.GetMethod()
-	}
-	if c.GetMethod() != "" {
 		m["requestBody"] = c.GetRequestBody()
 	}
 	return m, nil
 }
 
 func Line(c *Capture) ([]byte, error) {
-	m, err := Properties(c)
+	m, err := CDXJProperties(c)
 	if err != nil {
 		return nil, err
 	}
@@ -176,36 +196,4 @@ func Line(c *Capture) ([]byte, error) {
 		return nil, err
 	}
 	return []byte(c.GetSsu() + " " + timestamp.Format14(c.GetSts().AsTime()) + " " + string(b)), nil
-}
-
-func ParseLine(line []byte) (*Capture, error) {
-	fields := strings.SplitN(string(line), " ", 3)
-	if len(fields) != 3 {
-		return nil, fmt.Errorf("invalid CDXJ line")
-	}
-	t, err := timestamp.Parse14(fields[1])
-	if err != nil {
-		return nil, err
-	}
-	m := map[string]any{}
-	if err = json.Unmarshal([]byte(fields[2]), &m, exactNumbers); err != nil {
-		return nil, err
-	}
-	str := func(k string) string { v, _ := m[k].(string); return v }
-	c := &Capture{
-		Ssu:         fields[0],
-		Sts:         timestamppb.New(t),
-		Uri:         str("url"),
-		Mct:         str("mime"),
-		Dig:         str("digest"),
-		Filename:    str("filename"),
-		Method:      str("method"),
-		RequestBody: str("requestBody"),
-		ExtraJson:   []byte(fields[2]),
-	}
-	c.Offset, _ = strconv.ParseInt(str("offset"), 10, 64)
-	c.Rle, _ = strconv.ParseInt(str("length"), 10, 64)
-	status, _ := strconv.Atoi(str("status"))
-	c.Hsc = int32(status)
-	return c, nil
 }

@@ -66,7 +66,7 @@ func (o *ServeOptions) flatHandler(ctx context.Context, idx *cdx.FlatIndex, root
 		if err != nil {
 			return nil, err
 		}
-		opts.Transform = archives.transform
+		opts.ResolveFilenames = archives.resolveFilenames
 		mux.HandleFunc("GET /archives/cdx", directCDX(opts.Handler(idx)))
 		mux.HandleFunc("GET /archives/{id}/{generation}/{name}", archives.serve)
 	}
@@ -92,11 +92,11 @@ func flatArchiveID(name string) string {
 func indexFlatArchives(ctx context.Context, idx *cdx.FlatIndex, root *os.Root) (*flatArchives, error) {
 	a := &flatArchives{root: root, files: make(map[string]*registeredWARC)}
 	err := idx.Scan(ctx, "", "", func(c *cdx.Capture) error {
-		fields, err := cdx.Properties(c)
+		fields, err := cdx.CDXJProperties(c)
 		if err != nil {
 			return err
 		}
-		donor, _ := fields["orig.filename"].(string)
+		donor := fields.Filenames().Original
 		for _, name := range []string{c.GetFilename(), donor} {
 			lower := strings.ToLower(name)
 			if !fs.ValidPath(name) || strings.Contains(name, "\\") || (!strings.HasSuffix(lower, ".warc") && !strings.HasSuffix(lower, ".warc.gz")) {
@@ -137,10 +137,11 @@ func indexFlatArchives(ctx context.Context, idx *cdx.FlatIndex, root *os.Root) (
 	return a, nil
 }
 
-func (a *flatArchives) transform(_ context.Context, _ *cdx.Capture, fields map[string]any) error {
-	for _, field := range []string{"filename", "orig.filename"} {
-		name, ok := fields[field].(string)
-		if !ok || name == "" || name == "-" {
+// resolveFilenames verifies each referenced file before exposing its generation-specific URL.
+func (a *flatArchives) resolveFilenames(_ context.Context, _ *cdx.Capture, names *cdx.ArchiveFilenames) error {
+	for _, field := range []*string{&names.Capture, &names.Original} {
+		name := *field
+		if name == "" || name == "-" {
 			continue
 		}
 		id := flatArchiveID(name)
@@ -159,7 +160,7 @@ func (a *flatArchives) transform(_ context.Context, _ *cdx.Capture, fields map[s
 		if !registered.matches(st) {
 			return fmt.Errorf("referenced WARC %q changed; restart with the matching index", name)
 		}
-		fields[field] = archiveapi.VirtualFilename(id, generation, name)
+		*field = archiveapi.VirtualFilename(id, generation, name)
 	}
 	return nil
 }

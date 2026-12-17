@@ -66,6 +66,34 @@ func TestIngestValidationAndPostKeys(t *testing.T) {
 	}
 }
 
+// Zipnum indexes may contain sparse rows. Location values that are present
+// must survive parsing exactly, especially for offsets beyond float64 precision.
+func TestParseLineSparseLocations(t *testing.T) {
+	const prefix = "saved-key 20200102030405 "
+	for _, tc := range []struct {
+		object         string
+		offset, length int64
+		status         int32
+	}{
+		{`{}`, 0, 0, 0},
+		{`{"offset":9007199254740993,"length":"42","status":200}`, 9007199254740993, 42, 200},
+		{`{"offset":"1","length":"-","status":"-"}`, 1, -1, 0},
+	} {
+		c, err := ParseLine([]byte(prefix + tc.object))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.GetSsu() != "saved-key" || string(c.GetExtraJson()) != tc.object || c.GetOffset() != tc.offset || c.GetRle() != tc.length || c.GetHsc() != tc.status {
+			t.Errorf("parse %s: %v", tc.object, c)
+		}
+	}
+	for _, object := range []string{`{"offset":"oops"}`, `{"offset":9223372036854775808}`, `{"length":1.5}`, `{"status":1000}`} {
+		if _, err := ParseLine([]byte(prefix + object)); err == nil {
+			t.Errorf("accepted %s", object)
+		}
+	}
+}
+
 func TestIngestRejectsAmbiguousMetadata(t *testing.T) {
 	for _, extra := range []string{`"offset":20`, "\"extra\":\"\xff\""} {
 		row := `key 20200102030405 {"url":"https://example.org/","filename":"a","length":1,"offset":10,` + extra + "}"

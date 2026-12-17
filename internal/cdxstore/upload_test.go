@@ -123,7 +123,7 @@ func TestUploadLifecycle(t *testing.T) {
 		t.Fatal("delete removed another location")
 	}
 	stats, e := d.Stats(ctx)
-	if e != nil || stats["captures"] != int64(1) {
+	if e != nil || stats.Captures != int64(1) {
 		t.Fatalf("%v %v", stats, e)
 	}
 	var backup bytes.Buffer
@@ -284,7 +284,7 @@ func TestNativeDeletionAndReindex(t *testing.T) {
 	}
 	write()
 	stats, e := d.Stats(ctx)
-	if e != nil || stats["captures"] != int64(1) {
+	if e != nil || stats.Captures != int64(1) {
 		t.Fatalf("%v %v", stats, e)
 	}
 	if _, e = d.Upload(ctx, strings.NewReader(uploadLine), UploadOptions{}); e != nil {
@@ -435,7 +435,7 @@ func TestOverlappingNativePublications(t *testing.T) {
 	check := func() {
 		t.Helper()
 		stats, err := d.Stats(ctx)
-		if err != nil || stats["captures"] != int64(300) {
+		if err != nil || stats.Captures != int64(300) {
 			t.Fatalf("stats %v, %v", stats, err)
 		}
 		if n := strings.Count(exportTest(t, d), "\n"); n != 300 {
@@ -475,7 +475,7 @@ func TestOverlappingNativePublications(t *testing.T) {
 		t.Fatalf("unexpected offsets after fractional-second delete: %v", offsets)
 	}
 	stats, err := d.Stats(ctx)
-	if err != nil || stats["captures"] != int64(299) {
+	if err != nil || stats.Captures != int64(299) {
 		t.Fatalf("stats %v, %v", stats, err)
 	}
 }

@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
+	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipnum"
 )
 
@@ -113,4 +115,29 @@ type cancellingWriter struct{ cancel context.CancelFunc }
 func (w cancellingWriter) Write(p []byte) (int, error) {
 	w.cancel()
 	return len(p), nil
+}
+
+func TestReadPywbOriginal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		fields string
+		want   *pywbOriginal
+	}{
+		{"placeholders", `"orig.filename":"-","orig.length":null`, nil},
+		{"partial", `"orig.offset":0`, &pywbOriginal{offset: 0, length: -1}},
+		{"invalid offset", `"orig.filename":"a.warc","orig.offset":{}`, &pywbOriginal{filename: "a.warc", offset: -1, length: -1}},
+		{"exact numbers", `"mime":"text/html","orig.filename":"a.warc","orig.offset":9007199254740993,"orig.length":"42"`, &pywbOriginal{filename: "a.warc", mime: "text/html", offset: 9007199254740993, length: 42}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := strings.TrimSuffix(replayTestRow, "}\n") + "," + tc.fields + "}"
+			c, err := cdx.ParseReplayLine([]byte(row))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := readPywbOriginal(c)
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("original = %+v, error = %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
 }

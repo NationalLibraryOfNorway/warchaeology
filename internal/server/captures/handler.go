@@ -140,9 +140,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				names = append(names, n)
 			}
 			sort.Strings(names)
-			items := make([]map[string]any, 0, len(names))
+			type collection struct {
+				Name         string                `json:"name"`
+				Capabilities cdxstore.Capabilities `json:"capabilities"`
+			}
+			items := make([]collection, 0, len(names))
 			for _, n := range names {
-				items = append(items, map[string]any{"name": n, "capabilities": h.dbs[n].Capabilities()})
+				items = append(items, collection{Name: n, Capabilities: h.dbs[n].Capabilities()})
 			}
 			h.mu.Unlock()
 			writeJSON(w, items)
@@ -373,7 +377,10 @@ func (h *Handler) upload(w http.ResponseWriter, r *http.Request, db *cdxstore.DB
 			status = http.StatusInsufficientStorage
 		}
 		w.WriteHeader(status)
-		writeJSON(w, map[string]any{"error": err.Error(), "result": result})
+		writeJSON(w, struct {
+			Error  string                `json:"error"`
+			Result cdxstore.UploadResult `json:"result"`
+		}{Error: err.Error(), Result: result})
 		return
 	}
 	writeJSON(w, result)
