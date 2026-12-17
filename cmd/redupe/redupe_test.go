@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	archivefs "github.com/nationallibraryofnorway/warchaeology/v5/internal/fs"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
@@ -80,9 +80,8 @@ func fixtureFile(t *testing.T, records ...gowarc.WarcRecord) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := gowarc.NewMarshaler()
 	for _, wr := range records {
-		if _, _, err := m.Marshal(f, wr, 0); err != nil {
+		if _, err := gowarc.WriteRecord(f, wr); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -191,7 +190,7 @@ func TestThreeYearsIndependentAndDeterministic(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				r, err := gowarc.NewWarcFileReaderFromStream(f, m.Output.Offset)
+				r, err := gowarc.NewReader(f, gowarc.ReaderConfig{Offset: m.Output.Offset})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -916,7 +915,8 @@ func TestIncompleteSourceCannotPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := testOptions(t, source)
-	if err := o.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "parsed 154 of 162 bytes") {
+	err = o.Run(t.Context())
+	if tail, ok := errors.AsType[*gowarc.IncompleteRecordError](err); !ok || !tail.Final || tail.Stage != gowarc.RecordVersion {
 		t.Fatalf("inventory error %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(o.OutputDir, "2023")); !errors.Is(err, os.ErrNotExist) {

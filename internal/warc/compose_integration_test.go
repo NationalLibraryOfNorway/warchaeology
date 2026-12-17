@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 )
 
 var (
@@ -69,7 +69,7 @@ func TestCompose(t *testing.T) {
 			}
 
 			// open WARC file reader
-			warcFileReader, err := gowarc.NewWarcFileReader(testFile, 0)
+			warcFileReader, err := gowarc.Open(testFile, gowarc.ReaderConfig{})
 			if err != nil {
 				t.Fatal(err)
 			}

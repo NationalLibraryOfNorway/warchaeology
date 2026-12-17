@@ -17,12 +17,11 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcdigest"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/workerpool"
 	"github.com/spf13/afero"
@@ -170,7 +169,7 @@ func (o *RedupeOptions) inventoryFile(ctx context.Context, fs afero.Fs, path str
 	if err != nil {
 		return result, errors.Join(err, file.Close())
 	}
-	reader, err := gowarc.NewWarcFileReaderFromStream(file, 0, gowarc.WithAddMissingRecordId(false), gowarc.WithFixDigest(false))
+	reader, err := gowarc.NewReader(file, gowarc.ReaderConfig{Offset: 0}, gowarc.WithAddMissingRecordId(false), gowarc.WithFixDigest(false))
 	if err != nil {
 		return result, errors.Join(err, file.Close())
 	}
@@ -179,14 +178,12 @@ func (o *RedupeOptions) inventoryFile(ctx context.Context, fs afero.Fs, path str
 	if err != nil {
 		return result, err
 	}
-	var coverage warc.Coverage
+	var coverage int64
 	for rec, readErr := range reader.Records() {
 		if readErr != nil {
 			return result, errors.Join(readErr, rec.Close())
 		}
-		if err := coverage.Add(file, rec); err != nil {
-			return result, errors.Join(err, rec.Close())
-		}
+		coverage += rec.Size
 		e, recordErr := inventoryRecord(rec, source, path)
 		if recordErr == nil && o.collectionAudit {
 			e.Audit, recordErr = measureRecord(rec.WarcRecord)
@@ -208,9 +205,6 @@ func (o *RedupeOptions) inventoryFile(ctx context.Context, fs afero.Fs, path str
 	}
 	if coverage == 0 {
 		return result, errors.New("incomplete archive: no WARC records")
-	}
-	if err := coverage.Finish(file, info.Size()); err != nil {
-		return result, err
 	}
 	after, err := file.Stat()
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/spf13/afero"
 )
 
@@ -126,7 +126,7 @@ func (nedlibReader *NedlibReader) Next() (gowarc.Record, error) {
 
 	var warcRecord gowarc.WarcRecord
 	warcRecord, validation, err = warcRecordBuilder.Build()
-	return gowarc.Record{WarcRecord: warcRecord, Offset: 0, Size: 0, Validation: validation}, err
+	return gowarc.Record{WarcRecord: warcRecord, Validation: validation}, err
 }
 
 func (nedlibReader *NedlibReader) Records() iter.Seq2[gowarc.Record, error] {

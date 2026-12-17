@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/publication"
@@ -21,12 +21,16 @@ import (
 
 const DefaultDateFormat = "2006-1-2"
 
+// Writer is the common output API for a file writer and a writer pool.
+type Writer interface {
+	Write(gowarc.WarcRecord) (gowarc.WriteResult, error)
+	Close() error
+}
+
 type WarcWriterConfig struct {
 	options               WarcWriterOptions
 	reservations          sync.Map
 	compressed            bool
-	hookErrorsMu          sync.Mutex
-	hookErrors            error
 	FilePrefix            string
 	DefaultTime           time.Time
 	OutDir                string
@@ -35,14 +39,14 @@ type WarcWriterConfig struct {
 	WarcVersion           *gowarc.WarcVersion
 	WarcFileNameGenerator string
 	SubDirPattern         string
-	writers               map[string]*gowarc.WarcFileWriter
+	writers               map[string]Writer
 	sharedStage           *sharedOutputStage
 	WarcInfoFunc          func(recordBuilder gowarc.WarcRecordBuilder) error
 	writersGuard          sync.Mutex
 	OneToOneWriter        bool
 	openOutputFileHook    hooks.OpenOutputFileHook
 	closeOutputFileHook   hooks.CloseOutputFileHook
-	WarcFileWriterOptions []gowarc.WarcFileWriterOption
+	FileWriterOptions     []gowarc.FileWriterOption
 }
 
 type WarcWriterOptions struct {
@@ -54,7 +58,7 @@ type WarcWriterOptions struct {
 	Compress              bool
 	CompressionLevel      int
 	ConcurrentWriters     int
-	MaxFileSize           string
+	MaxFileSize           bytesize.Size
 	FilePrefix            string
 	SubDirPattern         string
 	WarcFileNameGenerator string
@@ -64,7 +68,7 @@ type WarcWriterOptions struct {
 	TmpDir                string
 }
 
-func defaultWarcWriterOptions() *WarcWriterOptions {
+func DefaultWarcWriterOptions() *WarcWriterOptions {
 	return &WarcWriterOptions{
 		WarcVersion:       "1.1",
 		DefaultTime:       time.Now().Format(DefaultDateFormat),
@@ -122,7 +126,7 @@ func WithConcurrentWriters(writers int) func(*WarcWriterOptions) {
 	}
 }
 
-func WithMaxFileSize(size string) func(*WarcWriterOptions) {
+func WithMaxFileSize(size bytesize.Size) func(*WarcWriterOptions) {
 	return func(w *WarcWriterOptions) {
 		w.MaxFileSize = size
 	}
@@ -171,11 +175,18 @@ func WithBufferTmpDir(tmpDir string) func(*WarcWriterOptions) {
 }
 
 func New(cmd string, options ...func(*WarcWriterOptions)) (*WarcWriterConfig, error) {
-	o := defaultWarcWriterOptions()
+	o := DefaultWarcWriterOptions()
 	for _, option := range options {
 		option(o)
 	}
 
+	return o.Build(cmd)
+}
+
+func (o WarcWriterOptions) Build(cmd string) (*WarcWriterConfig, error) {
+	if o.MaxFileSize < 0 {
+		return nil, errors.New("negative maximum file size")
+	}
 	var err error
 	var outDir string
 	if outDir, err = filepath.Abs(o.OutDir); err != nil {
@@ -221,22 +232,22 @@ func New(cmd string, options ...func(*WarcWriterOptions)) (*WarcWriterConfig, er
 		o.OneToOneWriter = true
 		// Only one writer with unrestricted size to allow for one to one mapping
 		o.ConcurrentWriters = 1
-		o.MaxFileSize = "0"
+		o.MaxFileSize = 0
 		o.WarcFileNameGenerator = "identity"
 	}
 
-	warcFileWriterOptions := []gowarc.WarcFileWriterOption{
-		gowarc.WithMaxConcurrentWriters(o.ConcurrentWriters),
+	fileWriterOptions := []gowarc.FileWriterOption{
 		gowarc.WithCompression(o.Compress),
 		gowarc.WithCompressionLevel(o.CompressionLevel),
-		gowarc.WithMaxFileSize(bytesize.Parse(o.MaxFileSize)),
+		gowarc.WithMaxFileSize(int64(o.MaxFileSize)),
 		gowarc.WithFlush(o.Flush),
 		gowarc.WithWarcInfoFunc(o.WarcInfoFunc),
 		gowarc.WithRecordOptions(gowarc.WithVersion(version), gowarc.WithBufferTmpDir(o.TmpDir)),
 	}
 
 	return &WarcWriterConfig{
-		options:               *o,
+		options:               o,
+		Flush:                 o.Flush,
 		compressed:            o.Compress,
 		DefaultTime:           defaultTime,
 		OutDir:                outDir,
@@ -245,8 +256,8 @@ func New(cmd string, options ...func(*WarcWriterOptions)) (*WarcWriterConfig, er
 		WarcFileNameGenerator: o.WarcFileNameGenerator,
 		openOutputFileHook:    openOutputFileHook,
 		closeOutputFileHook:   closeOutputFileHook,
-		writers:               make(map[string]*gowarc.WarcFileWriter),
-		WarcFileWriterOptions: warcFileWriterOptions,
+		writers:               make(map[string]Writer),
+		FileWriterOptions:     fileWriterOptions,
 		WarcVersion:           version,
 		OneToOneWriter:        o.OneToOneWriter,
 	}, nil
@@ -294,11 +305,11 @@ func (w *WarcWriterConfig) ReserveOutput(path string, date time.Time) (func() er
 	return release, nil
 }
 
-func (w *WarcWriterConfig) GetWarcWriter(path string, warcDate time.Time) (*gowarc.WarcFileWriter, error) {
+func (w *WarcWriterConfig) GetWarcWriter(path string, warcDate time.Time) (Writer, error) {
 	return w.GetWarcWriterContext(context.Background(), path, warcDate)
 }
 
-func (w *WarcWriterConfig) GetWarcWriterContext(ctx context.Context, path string, warcDate time.Time) (*gowarc.WarcFileWriter, error) {
+func (w *WarcWriterConfig) GetWarcWriterContext(ctx context.Context, path string, warcDate time.Time) (Writer, error) {
 	var namer gowarc.WarcFileNameGenerator
 	var dir string
 
@@ -330,27 +341,27 @@ func (w *WarcWriterConfig) GetWarcWriterContext(ctx context.Context, path string
 		namer = NewDefaultNamer(w.FilePrefix, dir)
 	}
 
-	var ww *gowarc.WarcFileWriter
-
 	if w.OneToOneWriter {
 		release, err := w.ReserveOutput(path, warcDate)
 		if err != nil {
 			return nil, err
 		}
-		state := &identityState{release: release}
 		openHook := w.openOutputFileHook.WithSrcFileName(path)
 		closeHook := w.closeOutputFileHook.WithSrcFileName(path)
-		opts := make([]gowarc.WarcFileWriterOption, 0, len(w.WarcFileWriterOptions)+3)
-		opts = append(opts, w.WarcFileWriterOptions...)
+		opts := make([]gowarc.FileWriterOption, 0, len(w.FileWriterOptions)+3)
+		opts = append(opts, w.FileWriterOptions...)
 		opts = append(opts,
 			gowarc.WithFileNameGenerator(namer),
-			gowarc.WithBeforeFileCreationHook(func(name string) error { return state.record(openHook.RunContext(ctx, name)) }),
+			gowarc.WithBeforeFileCreationHook(func(name string) error { return openHook.RunContext(ctx, name) }),
 			gowarc.WithAfterFileCreationHook(func(name string, size int64, id string) error {
-				return state.record(closeHook.RunContext(ctx, name, size, id))
+				return closeHook.RunContext(ctx, name, size, id)
 			}),
 		)
-		ww = gowarc.NewWarcFileWriter(opts...)
-		w.reservations.Store(ww, state)
+		ww, err := gowarc.NewFileWriter(opts...)
+		if err != nil {
+			return nil, errors.Join(err, release())
+		}
+		w.reservations.Store(ww, release)
 		return ww, nil
 	}
 
@@ -362,13 +373,13 @@ func (w *WarcWriterConfig) GetWarcWriterContext(ctx context.Context, path string
 		return ww, nil
 	}
 
-	opts := make([]gowarc.WarcFileWriterOption, 0, len(w.WarcFileWriterOptions)+1)
-	opts = append(opts, w.WarcFileWriterOptions...)
+	opts := make([]gowarc.FileWriterOption, 0, len(w.FileWriterOptions)+1)
+	opts = append(opts, w.FileWriterOptions...)
 	opts = append(opts, gowarc.WithFileNameGenerator(namer))
 	if stage := w.sharedStage; stage != nil {
 		opts = append(opts,
 			gowarc.WithBeforeFileCreationHook(func(name string) error {
-				return w.recordHookError(w.openStagedOutput(ctx, stage, name))
+				return w.openStagedOutput(ctx, stage, name)
 			}),
 			gowarc.WithAfterFileCreationHook(func(name string, size int64, id string) error {
 				stage.mu.Lock()
@@ -378,12 +389,20 @@ func (w *WarcWriterConfig) GetWarcWriterContext(ctx context.Context, path string
 			}))
 	} else {
 		opts = append(opts,
-			gowarc.WithBeforeFileCreationHook(func(name string) error { return w.recordHookError(w.openOutputFileHook.RunContext(ctx, name)) }),
+			gowarc.WithBeforeFileCreationHook(func(name string) error { return w.openOutputFileHook.RunContext(ctx, name) }),
 			gowarc.WithAfterFileCreationHook(func(name string, size int64, id string) error {
-				return w.recordHookError(w.closeOutputFileHook.RunContext(ctx, name, size, id))
+				return w.closeOutputFileHook.RunContext(ctx, name, size, id)
 			}))
 	}
-	ww = gowarc.NewWarcFileWriter(opts...)
+	var err error
+	if w.options.ConcurrentWriters == 1 {
+		ww, err = gowarc.NewFileWriter(opts...)
+	} else {
+		ww, err = gowarc.NewWriterPool(w.options.ConcurrentWriters, opts...)
+	}
+	if err != nil {
+		return nil, err
+	}
 	w.writers[subDir] = ww
 
 	return ww, nil
@@ -398,25 +417,7 @@ func (w *WarcWriterConfig) Close() error {
 		}
 	}
 	clear(w.writers)
-	w.hookErrorsMu.Lock()
-	closeErr = errors.Join(closeErr, w.hookErrors)
-	w.hookErrors = nil
-	w.hookErrorsMu.Unlock()
 	return closeErr
-}
-
-// Publish finalizes output and reports errors from the writers and their hooks.
-func (w *WarcWriterConfig) Publish() error {
-	var err error
-	for _, writer := range w.writers {
-		err = errors.Join(err, writer.Rotate())
-	}
-	return errors.Join(err, w.Close())
-}
-
-// FinalizeWriter collects publication errors before shutting down the writer.
-func FinalizeWriter(writer *gowarc.WarcFileWriter) error {
-	return errors.Join(writer.Rotate(), writer.Close())
 }
 
 // ForDirectory creates an independent writer scope with the same output policy.
@@ -424,6 +425,8 @@ func FinalizeWriter(writer *gowarc.WarcFileWriter) error {
 func (w *WarcWriterConfig) ForDirectory(dir string) *WarcWriterConfig {
 	return &WarcWriterConfig{
 		options:               w.options,
+		OneToOneWriter:        w.OneToOneWriter,
+		Flush:                 w.Flush,
 		compressed:            w.compressed,
 		FilePrefix:            w.FilePrefix,
 		DefaultTime:           w.DefaultTime,
@@ -432,53 +435,24 @@ func (w *WarcWriterConfig) ForDirectory(dir string) *WarcWriterConfig {
 		WarcVersion:           w.WarcVersion,
 		WarcFileNameGenerator: w.WarcFileNameGenerator,
 		SubDirPattern:         w.SubDirPattern,
-		writers:               make(map[string]*gowarc.WarcFileWriter),
+		writers:               make(map[string]Writer),
 		openOutputFileHook:    w.openOutputFileHook,
 		closeOutputFileHook:   w.closeOutputFileHook,
-		WarcFileWriterOptions: append([]gowarc.WarcFileWriterOption(nil), w.WarcFileWriterOptions...),
+		FileWriterOptions:     append([]gowarc.FileWriterOption(nil), w.FileWriterOptions...),
 	}
 }
 
-// gowarc v3 ignores hook return values. Retain failures until all writers have
-// closed so callers can refuse publication of incomplete output.
-func (w *WarcWriterConfig) recordHookError(err error) error {
-	if err != nil {
-		w.hookErrorsMu.Lock()
-		w.hookErrors = errors.Join(w.hookErrors, err)
-		w.hookErrorsMu.Unlock()
-	}
-	return err
-}
-
-type identityState struct {
-	release func() error
-	mu      sync.Mutex
-	err     error
-}
-
-func (s *identityState) record(err error) error {
-	if err != nil {
-		s.mu.Lock()
-		s.err = errors.Join(s.err, err)
-		s.mu.Unlock()
-	}
-	return err
-}
-
-func (w *WarcWriterConfig) FinishIdentity(writer *gowarc.WarcFileWriter) error {
-	err := FinalizeWriter(writer)
+func (w *WarcWriterConfig) FinishIdentity(writer Writer) error {
+	err := writer.Close()
 	if release, ok := w.reservations.LoadAndDelete(writer); ok {
-		state := release.(*identityState)
-		state.mu.Lock()
-		err = errors.Join(err, state.err, state.release())
-		state.mu.Unlock()
+		err = errors.Join(err, release.(func() error)())
 	}
 	return err
 }
 
 // WriterForInput stages one-to-one output until its input has been processed.
 // For a shared writer the run owns publication and finish is nil.
-func (w *WarcWriterConfig) WriterForInput(ctx context.Context, path string, date time.Time) (*gowarc.WarcFileWriter, func(bool) error, error) {
+func (w *WarcWriterConfig) WriterForInput(ctx context.Context, path string, date time.Time) (Writer, func(bool) error, error) {
 	if !w.OneToOneWriter {
 		writer, err := w.GetWarcWriterContext(ctx, path, date)
 		return writer, nil, err
@@ -494,23 +468,23 @@ func (w *WarcWriterConfig) WriterForInput(ctx context.Context, path string, date
 	}
 	openHook := w.openOutputFileHook.WithSrcFileName(path)
 	closeHook := w.closeOutputFileHook.WithSrcFileName(path)
-	var hookErr error
 	var staged, infoID string
 	var size int64
-	opts := append([]gowarc.WarcFileWriterOption(nil), w.WarcFileWriterOptions...)
+	opts := append([]gowarc.FileWriterOption(nil), w.FileWriterOptions...)
 	opts = append(opts, gowarc.WithFileNameGenerator(NewIdentityNamer(path, w.FilePrefix, stage)),
 		gowarc.WithBeforeFileCreationHook(func(name string) error {
-			hookErr = openHook.RunContext(ctx, filepath.Join(dir, filepath.Base(name)))
-			return hookErr
+			return openHook.RunContext(ctx, filepath.Join(dir, filepath.Base(name)))
 		}), gowarc.WithAfterFileCreationHook(func(name string, n int64, id string) error {
 			staged, size, infoID = name, n, id
 			return nil
 		}))
-	writer := gowarc.NewWarcFileWriter(opts...)
+	writer, err := gowarc.NewFileWriter(opts...)
+	if err != nil {
+		return nil, nil, errors.Join(err, os.RemoveAll(stage), release())
+	}
 	finish := func(success bool) (err error) {
 		defer func() { err = errors.Join(err, os.RemoveAll(stage), release()) }()
-		err = FinalizeWriter(writer)
-		err = errors.Join(err, hookErr)
+		err = writer.Close()
 		if err != nil || !success {
 			return err
 		}

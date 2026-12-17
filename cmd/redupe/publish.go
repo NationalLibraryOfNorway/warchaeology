@@ -19,7 +19,7 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/publication"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/version"
@@ -129,7 +129,7 @@ func (o *RedupeOptions) publishPeriod(ctx context.Context, output, y string) (er
 		return err
 	}
 	config := o.WriterConfig.ForDirectory(stage)
-	config.WarcFileWriterOptions = append(config.WarcFileWriterOptions, gowarc.WithWarcInfoFunc(func(b gowarc.WarcRecordBuilder) error {
+	config.FileWriterOptions = append(config.FileWriterOptions, gowarc.WithWarcInfoFunc(func(b gowarc.WarcRecordBuilder) error {
 		_, err := b.WriteString("software: " + version.SoftwareVersion() + "\r\ndescription: redupe self-contained UTC period " + y + "\r\n")
 		return err
 	}))
@@ -285,7 +285,7 @@ func (o *RedupeOptions) verifyPeriod(ctx context.Context, dir, y string) error {
 		if err != nil {
 			return err
 		}
-		r, err := gowarc.NewWarcFileReaderFromStream(f, 0)
+		r, err := gowarc.NewReader(f, gowarc.ReaderConfig{Offset: 0})
 		if err != nil {
 			return errors.Join(err, f.Close())
 		}
@@ -413,14 +413,15 @@ func (o *RedupeOptions) writePlanned(ctx context.Context, config *warcwriterconf
 		if err != nil {
 			return loc, err
 		}
-		responses := writer.Write(wr)
-		if len(responses) != 1 {
-			return loc, errors.New("writer did not write exactly one record (segmentation is unsupported)")
+		response, err := writer.Write(wr)
+		if err != nil {
+			return loc, err
 		}
-		if responses[0].Err != nil {
-			return loc, responses[0].Err
+		offset, _, ok := response.Position.PhysicalRange()
+		if !ok {
+			return loc, errors.New("missing physical output location")
 		}
-		name := responses[0].FileName
+		name := response.FileName
 		if !filepath.IsAbs(name) {
 			name = filepath.Join(stage, name)
 		}
@@ -428,7 +429,7 @@ func (o *RedupeOptions) writePlanned(ctx context.Context, config *warcwriterconf
 		if err != nil {
 			return loc, err
 		}
-		loc = location{filepath.ToSlash(name), responses[0].FileOffset}
+		loc = location{filepath.ToSlash(name), offset}
 		if err = o.put("x/output/"+hashString(p.Ref), loc); err != nil {
 			return loc, err
 		}

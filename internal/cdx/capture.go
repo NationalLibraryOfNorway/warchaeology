@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
 	"github.com/nationallibraryofnorway/whatwg-url/surt"
@@ -41,7 +41,8 @@ func CanonicalKey(raw string) string {
 	return strings.ReplaceAll(key, " ", "%20")
 }
 
-func NewCapture(rec gowarc.Record, source, filename string) (*Capture, error) {
+// CaptureFromWARCHeaders identifies a record without interpreting its block.
+func CaptureFromWARCHeaders(rec gowarc.Record, source, filename string) (*Capture, error) {
 	wr := rec.WarcRecord
 	h := wr.WarcHeader()
 	t, err := h.GetTime(gowarc.WarcDate)
@@ -64,18 +65,41 @@ func NewCapture(rec gowarc.Record, source, filename string) (*Capture, error) {
 	c.Ref = "warcfile:" + source + "#" + strconv.FormatInt(rec.Offset, 10)
 	c.Ssu = CanonicalKey(c.GetUri())
 	c.Cle, _ = h.GetInt64(gowarc.ContentLength)
-	// Use the measured block size when available. Reading an uncached block
-	// here would consume the payload needed for digest or request extraction.
+	return c, nil
+}
+
+func NewCapture(rec gowarc.Record, source, filename string) (*Capture, error) {
+	c, err := CaptureFromWARCHeaders(rec, source, filename)
+	if err != nil {
+		return nil, err
+	}
+	wr := rec.WarcRecord
+	h := wr.WarcHeader()
 	c.Ple = max(0, c.Cle)
-	if wr.Block().IsCached() {
+	if b, ok := wr.Block().(gowarc.HttpBlock); ok {
+		// Measuring or hashing an uncached request would consume the POST body
+		// before RequestMetadata can extract its query.
+		if wr.Type() == gowarc.Request {
+			if err := b.Cache(); err != nil {
+				return nil, err
+			}
+		}
+		if c.Dig != "" {
+			c.Ple = b.PayloadLength()
+			if c.Ple < 0 {
+				return nil, fmt.Errorf("invalid HTTP payload framing in record %s", c.Rid)
+			}
+		}
+	} else if wr.Block().IsCached() {
 		c.Ple = wr.Block().Size()
 	}
-	if b, ok := wr.Block().(gowarc.ProtocolHeaderBlock); ok {
-		c.Ple = max(0, c.Ple-int64(len(b.ProtocolHeaderBytes())))
-	}
 	if b, ok := wr.Block().(gowarc.HttpResponseBlock); ok {
+		headers := b.HttpHeader()
+		if headers == nil {
+			return nil, fmt.Errorf("invalid HTTP response headers in record %s", c.Rid)
+		}
 		c.Hsc = int32(b.HttpStatusCode())
-		c.Mct = b.HttpHeader().Get("Content-Type")
+		c.Mct = headers.Get("Content-Type")
 	}
 	if wr.Type() == gowarc.Revisit {
 		c.Ple = 0

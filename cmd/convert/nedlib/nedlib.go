@@ -9,9 +9,10 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
@@ -31,7 +32,7 @@ type ConvertNedlibOptions struct {
 	FileWalker         *filewalker.FileWalker
 	WarcWriterConfig   *warcwriterconfig.WarcWriterConfig
 	FileIndex          *index.FileIndex
-	MinWARCDiskFree    int64
+	MinWARCDiskFree    bytesize.Size
 	Concurrency        int
 	ContinueOnError    bool
 	WarcRecordOptions  []gowarc.WarcRecordOption
@@ -125,7 +126,7 @@ func (f ConvertNedlibFlags) ToOptions() (_ *ConvertNedlibOptions, err error) {
 		_, err := wr.WriteString(warcHeader.String())
 		return err
 	}
-	warcWriterConfig.WarcFileWriterOptions = append(warcWriterConfig.WarcFileWriterOptions, gowarc.WithWarcInfoFunc(warcInfoFunc))
+	warcWriterConfig.FileWriterOptions = append(warcWriterConfig.FileWriterOptions, gowarc.WithWarcInfoFunc(warcInfoFunc))
 
 	o.WarcRecordOptions = []gowarc.WarcRecordOption{
 		gowarc.WithVersion(warcWriterConfig.WarcVersion),
@@ -219,9 +220,9 @@ func (o *ConvertNedlibOptions) handleFile(ctx context.Context, fs afero.Fs, file
 	}
 	defer func() { resultErr = errors.Join(resultErr, nedlibReader.Close()) }()
 
-	var writer *gowarc.WarcFileWriter
+	var writer warcwriterconfig.Writer
 
-	records := warc.Compose(nedlibReader.Records(), nil, 0, 0)
+	records := nedlibReader.Records()
 	for record, err := range records {
 		if ctx.Err() != nil {
 			return result, errors.Join(err, ctx.Err(), record.Close())
@@ -256,7 +257,7 @@ func (o *ConvertNedlibOptions) handleFile(ctx context.Context, fs afero.Fs, file
 	return result, nil
 }
 
-func (o *ConvertNedlibOptions) handleRecord(w *gowarc.WarcFileWriter, record gowarc.Record, result stat.Result) (resultErr error) {
+func (o *ConvertNedlibOptions) handleRecord(w warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
 	if len(record.Validation) > 0 {

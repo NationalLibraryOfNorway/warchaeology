@@ -4,54 +4,43 @@
 package bytesize
 
 import (
+	"fmt"
+	"math"
+	"strconv"
 	"strings"
-	"unicode"
-
-	"github.com/spf13/cast"
 )
 
-// Parse converts size strings such as "1GB" and "12 mb" to a byte count.
-func Parse(sizeStr string) int64 {
-	sizeStr = strings.TrimSpace(sizeStr)
-	lastChar := len(sizeStr) - 1
-	multiplier := int64(1)
+type Size int64
 
-	if lastChar > 0 {
-		if sizeStr[lastChar] == 'b' || sizeStr[lastChar] == 'B' {
-			if lastChar > 1 {
-				switch unicode.ToLower(rune(sizeStr[lastChar-1])) {
-				case 'k':
-					multiplier = 1 << 10
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 'm':
-					multiplier = 1 << 20
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 'g':
-					multiplier = 1 << 30
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 't':
-					multiplier = 1 << 40
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				case 'p':
-					multiplier = 1 << 50
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar-1])
-				default:
-					multiplier = 1
-					sizeStr = strings.TrimSpace(sizeStr[:lastChar])
-				}
-			}
-		}
+// Parse accepts a decimal byte count with an optional binary unit such as KB or GB.
+func Parse(input string) (Size, error) {
+	text := strings.TrimSpace(input)
+	end := 0
+	for end < len(text) && text[end] >= '0' && text[end] <= '9' {
+		end++
 	}
-
-	size := max(cast.ToInt64(sizeStr), 0)
-
-	return safeMul(size, multiplier)
-}
-
-func safeMul(a, b int64) int64 {
-	c := a * b
-	if a > 1 && b > 1 && c/b != a {
-		return 0
+	if end == 0 {
+		return 0, fmt.Errorf("invalid byte size %q", input)
 	}
-	return c
+	var shift uint
+	switch strings.ToUpper(strings.TrimSpace(text[end:])) {
+	case "", "B":
+	case "KB":
+		shift = 10
+	case "MB":
+		shift = 20
+	case "GB":
+		shift = 30
+	case "TB":
+		shift = 40
+	case "PB":
+		shift = 50
+	default:
+		return 0, fmt.Errorf("invalid byte size %q", input)
+	}
+	count, err := strconv.ParseUint(text[:end], 10, 63)
+	if err != nil || count > math.MaxInt64>>shift {
+		return 0, fmt.Errorf("byte size %q exceeds int64 range", input)
+	}
+	return Size(count << shift), nil
 }

@@ -47,6 +47,8 @@ func NewOpenInputFileHook(cmd, hook string) (OpenInputFileHook, error) {
 	}, nil
 }
 
+func (h OpenInputFileHook) Path() string { return h.hook }
+
 func (h OpenInputFileHook) Run(fileName string) error {
 	return h.RunContext(context.Background(), fileName)
 }
@@ -106,6 +108,8 @@ func NewCloseInputFileHook(cmd, hook string) (CloseInputFileHook, error) {
 	}
 	return h, nil
 }
+
+func (h CloseInputFileHook) Path() string { return h.hook }
 
 func (h CloseInputFileHook) Run(fileName string, result stat.Result, resultErr error) error {
 	return h.RunContext(context.Background(), fileName, result, resultErr)

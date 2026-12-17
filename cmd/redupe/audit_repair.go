@@ -16,7 +16,7 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/diskspace"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/publication"
@@ -279,7 +279,7 @@ func marshalRecovery(w io.Writer, r gowarc.WarcRecord, compressed bool) (err err
 		defer func() { err = errors.Join(err, z.Close()) }()
 		w = z
 	}
-	_, _, err = gowarc.NewMarshaler().Marshal(w, r, 0)
+	_, err = gowarc.WriteRecord(w, r)
 	return err
 }
 func (a *collection) stageFile(ctx context.Context, path, rel, stage string) (err error) {

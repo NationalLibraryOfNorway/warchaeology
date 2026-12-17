@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 
 	"github.com/awesome-gocui/gocui"
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/ui/model"
 )
 
@@ -84,7 +84,7 @@ func (a *App) onRecordSelected(item RecordItem, ok bool) {
 }
 
 func scanRecords(ctx context.Context, path, tmpDir string, publish func([]RecordItem) bool) (err error) {
-	reader, err := gowarc.NewWarcFileReader(path, 0, gowarc.WithBufferTmpDir(tmpDir))
+	reader, err := gowarc.Open(path, gowarc.ReaderConfig{}, gowarc.WithBufferTmpDir(tmpDir))
 	if err != nil {
 		return err
 	}
@@ -94,7 +94,11 @@ func scanRecords(ctx context.Context, path, tmpDir string, publish func([]Record
 		if ctx.Err() != nil {
 			return rec.Close()
 		}
-		item := RecordItem{Path: path, Offset: rec.Offset}
+		offset, _, ok := rec.PhysicalRange()
+		if !ok {
+			return errors.Join(err, errors.New("record browser requires physical offsets"), rec.Close())
+		}
+		item := RecordItem{Path: path, Offset: offset}
 		if err != nil {
 			item.ID = "<read error>"
 			item.Err = err

@@ -4,9 +4,10 @@
 package warc
 
 import (
+	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 )
 
@@ -71,6 +72,21 @@ func Checksum(wr gowarc.WarcRecord) string {
 	return wr.WarcHeader().Get(gowarc.WarcBlockDigest)
 }
 
+// UnparsedHTTP reports encapsulated HTTP whose payload boundary cannot be
+// verified. Revisit blocks have their own framing and are assessed separately.
+func UnparsedHTTP(r gowarc.WarcRecord) bool {
+	if b, ok := r.Block().(gowarc.HttpBlock); ok {
+		_, response := b.(gowarc.HttpResponseBlock)
+		return b.HttpHeader() == nil || (r.Type() == gowarc.Response && !response)
+	}
+	switch r.Type() {
+	case gowarc.Response, gowarc.Request, gowarc.Resource, gowarc.Conversion, gowarc.Continuation:
+		media, _, _ := strings.Cut(r.WarcHeader().Get(gowarc.ContentType), ";")
+		return strings.EqualFold(strings.TrimSpace(media), gowarc.ApplicationHttp)
+	}
+	return false
+}
+
 func MIMEType(wr gowarc.WarcRecord) string {
 	switch block := wr.Block().(type) {
 	case gowarc.HttpResponseBlock:
@@ -94,4 +110,13 @@ func StatusCode(wr gowarc.WarcRecord) int {
 		return httpResponseBlock.HttpStatusCode()
 	}
 	return 0
+}
+
+// StoredBodyLength counts stored body bytes, including HTTP transfer framing and trailers.
+func StoredBodyLength(r gowarc.WarcRecord) int64 {
+	size := r.Block().Size()
+	if b, ok := r.Block().(gowarc.ProtocolHeaderBlock); ok {
+		size -= int64(len(b.ProtocolHeaderBytes()))
+	}
+	return size
 }

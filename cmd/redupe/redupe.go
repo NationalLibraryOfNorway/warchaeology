@@ -76,6 +76,10 @@ type RedupeOptions struct {
 }
 
 func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
+	gain, err := bytesize.Parse(viper.GetString("min-size-gain"))
+	if err != nil {
+		return nil, err
+	}
 	o := &RedupeOptions{
 		Interval:        viper.GetString("interval"),
 		Audit:           viper.GetBool("audit"),
@@ -84,7 +88,7 @@ func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
 		IndexDir:        viper.GetString("index-dir"),
 		OutputDir:       f.WriterFlags.OutputDir(),
 		Concurrency:     f.ConcurrencyFlags.Concurrency(),
-		MinimumSizeGain: bytesize.Parse(viper.GetString("min-size-gain")),
+		MinimumSizeGain: int64(gain),
 	}
 	defer func() {
 		if err != nil {
@@ -130,7 +134,7 @@ func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
 		"min_size_gain":      o.MinimumSizeGain,
 		"compress":           f.WriterFlags.Compress(),
 		"compression_level":  f.WriterFlags.CompressionLevel(),
-		"file_size":          f.WriterFlags.FileSize(),
+		"file_size":          viper.GetString(flag.FileSize),
 		"prefix":             f.WriterFlags.FilePrefix(),
 		"warc_version":       f.WriterFlags.WarcVersion(),
 		"concurrent_writers": f.WriterFlags.ConcurrentWriters(),

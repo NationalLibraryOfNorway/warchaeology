@@ -19,7 +19,7 @@ const (
 	LimitHelp = `maximum number of records to process; ignored when --nth is set`
 
 	Force     = "force"
-	ForceHelp = `continue iterating even when record read errors occur`
+	ForceHelp = `scan for the next WARC or gzip signature after unexpected boundary bytes`
 )
 
 type WarcIteratorFlags struct {

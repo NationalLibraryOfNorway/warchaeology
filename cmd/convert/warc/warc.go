@@ -7,10 +7,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
@@ -24,7 +26,7 @@ import (
 type ConvertWarcOptions struct {
 	Paths              []string
 	Concurrency        int
-	MinWARCDiskFree    int64
+	MinWARCDiskFree    bytesize.Size
 	Repair             bool
 	ContinueOnError    bool
 	Offset             int64
@@ -32,6 +34,8 @@ type ConvertWarcOptions struct {
 	RecordCount        int
 	Force              bool
 	WarcRecordOptions  []gowarc.WarcRecordOption
+	builderOptions     []gowarc.WarcRecordOption
+	readProfile        string
 	WarcWriterConfig   *warcwriterconfig.WarcWriterConfig
 	FileWalker         *filewalker.FileWalker
 	FileIndex          *index.FileIndex
@@ -88,13 +92,20 @@ func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
 	f.OutputHookFlags.AddFlags(cmd)
 	f.InputHookFlags.AddFlags(cmd)
 	f.UtilFlags.AddFlags(cmd)
-	f.RepairFlags.AddFlags(cmd)
+	if !f.RepairFlags.Always {
+		f.RepairFlags.AddFlags(cmd)
+	}
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
 }
 
 func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err error) {
+	diskFree, err := f.UtilFlags.MinFreeDisk()
+	if err != nil {
+		return nil, err
+	}
+
 	fileList, err := flag.ReadSrcFileList(f.FileWalkerFlags.SrcFileListFlags.SrcFileList())
 	if err != nil {
 		return nil, fmt.Errorf("failed to read from source file: %w", err)
@@ -113,7 +124,7 @@ func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err err
 	o := &ConvertWarcOptions{
 		Repair:             f.RepairFlags.Repair(),
 		Concurrency:        f.ConcurrencyFlags.Concurrency(),
-		MinWARCDiskFree:    f.UtilFlags.MinFreeDisk(),
+		MinWARCDiskFree:    diskFree,
 		Paths:              fileList,
 		RecordNum:          f.WarcIteratorFlags.RecordNum(),
 		RecordCount:        f.WarcIteratorFlags.Limit(),
@@ -134,11 +145,13 @@ func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err err
 		return nil, fmt.Errorf("failed to create warc writer config: %w", err)
 	}
 
-	o.WarcRecordOptions = []gowarc.WarcRecordOption{
+	o.readProfile = fmt.Sprintf("%s;force=%t;repair=%t;offset=%d;nth=%d;limit=%d",
+		f.WarcRecordOptionFlags.ReadProfile(), o.Force, o.Repair, o.Offset, o.RecordNum, o.RecordCount)
+	o.WarcRecordOptions = append(f.RepairFlags.ToWarcRecordOptions(), f.WarcRecordOptionFlags.FullReadOptions()...)
+	o.builderOptions = []gowarc.WarcRecordOption{
 		gowarc.WithVersion(o.WarcWriterConfig.WarcVersion),
+		gowarc.WithBufferTmpDir(f.WarcRecordOptionFlags.TempDir()),
 	}
-	o.WarcRecordOptions = append(o.WarcRecordOptions, f.RepairFlags.ToWarcRecordOptions()...)
-	o.WarcRecordOptions = append(o.WarcRecordOptions, f.WarcRecordOptionFlags.ToWarcRecordOptions()...)
 
 	if f.IndexFlags.KeepIndex() {
 		o.FileIndex, err = f.IndexFlags.ToFileIndex()
@@ -155,14 +168,25 @@ func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err err
 }
 
 func NewCmdConvertWarc() *cobra.Command {
+	return newConversion(false)
+}
+
+func NewCmdRepair() *cobra.Command { return newConversion(true) }
+
+func newConversion(repair bool) *cobra.Command {
 	flags := NewConvertWarcFlags()
+	flags.RepairFlags.Always = repair
 
 	var cmd = &cobra.Command{
 		Use:   "warc FILE/DIR ...",
-		Short: "Convert WARC file into WARC file",
-		Long: `The WARC to WARC converter can be used to reorganize, convert or repair WARC-records.
-This is an experimental feature.`,
+		Short: "Rewrite WARCs with different output settings",
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
+			if repair && !flag.Explicit(cmd, flag.OutputDir) {
+				return errors.New("repair requires --output-dir")
+			}
+			if !repair && flags.RepairFlags.Repair() {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "deprecated: convert warc --repair (-R); use warc repair")
+			}
 			o, err := flags.ToConvertWarcOptions()
 			if err != nil {
 				return err
@@ -184,6 +208,12 @@ This is an experimental feature.`,
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
 
+	cmd.Long = "Rewrite WARC files with the selected output settings, including compression."
+	if repair {
+		cmd.Use = "repair FILE/DIR ..."
+		cmd.Short = "Correct records using their own bytes"
+		cmd.Long = "Write corrected records to the output directory. Input defects can still be reported even when the corrected record is written."
+	}
 	flags.AddFlags(cmd)
 
 	return cmd
@@ -205,6 +235,7 @@ func (o *ConvertWarcOptions) Validate() error {
 // The caller must close the options after Run returns.
 func (o *ConvertWarcOptions) Run() error {
 	runner := conversion.RunOptions{
+		ReadProfile: o.readProfile,
 		Repair:      o.Repair,
 		Walker:      o.FileWalker,
 		Index:       o.FileIndex,
@@ -224,24 +255,24 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 		return nil, err
 	}
 
-	warcFileReader, err := gowarc.NewWarcFileReaderFromStream(file, o.Offset, o.WarcRecordOptions...)
+	warcFileReader, err := warc.NewReader(file, o.Offset, o.Force, false, o.WarcRecordOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create warc file reader: %w", errors.Join(err, file.Close()))
 	}
 	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
 
-	var writer *gowarc.WarcFileWriter
+	var writer warcwriterconfig.Writer
 
 	result = stat.NewResult(path)
 
-	raw := warc.Records(ctx, warcFileReader, o.Force, path)
-	if !o.Force && o.Offset == 0 && o.RecordNum <= 0 && o.RecordCount <= 0 {
-		info, err := file.Stat()
-		if err != nil {
-			return result, err
+	warn := warc.LogRecovery(path)
+	raw := warc.Records(ctx, warcFileReader, func(finding error) {
+		if _, ok := errors.AsType[*gowarc.RawBlockFallbackError](finding); ok && !o.Repair {
+			warn(finding)
+			return
 		}
-		raw = warc.CheckCoverage(raw, file, info.Size(), 0)
-	}
+		result.AddError(finding)
+	})
 	records := warc.Compose(raw, nil, o.RecordNum, o.RecordCount)
 	for record, err := range records {
 		if ctx.Err() != nil {
@@ -269,21 +300,25 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 	return result, nil
 }
 
-func (o *ConvertWarcOptions) handleRecord(warcFileWriter *gowarc.WarcFileWriter, record gowarc.Record, result stat.Result) (resultErr error) {
+func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
-	if len(record.Validation) > 0 {
-		for _, err := range record.Validation {
-			result.AddError(warc.ErrorFrom(record, err))
-		}
-	}
+	warc.ReportValidation(record, result.AddError)
 
 	warcRecord := record.WarcRecord
+	raw := warc.RawFallback(record.Validation) || warc.UnparsedHTTP(warcRecord)
+	if raw && warcRecord.Version() == o.WarcWriterConfig.WarcVersion {
+		return conversion.WriteRecord(warcFileWriter, warcRecord, result)
+	}
 	ioReader, err := warcRecord.Block().RawBytes()
 	if err != nil {
 		return err
 	}
-	warcRecordBuilder := gowarc.NewRecordBuilder(warcRecord.Type(), o.WarcRecordOptions...)
+	opts := o.builderOptions
+	if raw {
+		opts = append(slices.Clip(opts), gowarc.WithSkipParseBlock(), gowarc.WithAddMissingDigest(false))
+	}
+	warcRecordBuilder := gowarc.NewRecordBuilder(warcRecord.Type(), opts...)
 
 	for _, warcField := range *warcRecord.WarcHeader() {
 		if warcField.Name != gowarc.WarcType {

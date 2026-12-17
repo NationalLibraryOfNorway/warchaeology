@@ -15,7 +15,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
@@ -96,8 +96,10 @@ func TestRepairWarcFile(t *testing.T) {
 		wantNrErrors int64
 	}{
 		{
-			name:         testFiles["convert"],
-			wantNrErrors: 5,
+			name: testFiles["convert"],
+			// Two digest mismatches per record. The v5 full reader accepts
+			// the single CRLF after the first declared block.
+			wantNrErrors: 4,
 		},
 	}
 
@@ -158,7 +160,7 @@ func TestRepairWarcFile(t *testing.T) {
 			outFile := filepath.Join(outDir, filepath.Base(filename))
 			policy = gowarc.ErrWarn
 			repair = false
-			wr, err := gowarc.NewWarcFileReader(outFile, 0,
+			wr, err := gowarc.Open(outFile, gowarc.ReaderConfig{},
 				gowarc.WithSyntaxErrorPolicy(policy),
 				gowarc.WithSpecViolationPolicy(policy),
 				gowarc.WithAddMissingDigest(repair),
@@ -220,7 +222,7 @@ func TestFailedBuilderCopyAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testcheck.Close(t, writer)
-	opts := &ConvertWarcOptions{WarcWriterConfig: writer, WarcRecordOptions: []gowarc.WarcRecordOption{gowarc.WithBufferTmpDir(tmp), gowarc.WithBufferMaxMemBytes(16)}}
+	opts := &ConvertWarcOptions{WarcWriterConfig: writer, builderOptions: []gowarc.WarcRecordOption{gowarc.WithBufferTmpDir(tmp), gowarc.WithBufferMaxMemBytes(16)}}
 	run := func(handler conversion.FileHandler) error {
 		walker := filewalker.New(filewalker.WithFs(afero.NewOsFs()))
 		defer testcheck.Close(t, walker)
@@ -228,7 +230,7 @@ func TestFailedBuilderCopyAndRetry(t *testing.T) {
 	}
 	var attempted stat.Result
 	err = run(func(ctx context.Context, fs afero.Fs, path string, get conversion.GetWriter) (stat.Result, error) {
-		r, err := gowarc.NewWarcFileReader(path, 0)
+		r, err := gowarc.Open(path, gowarc.ReaderConfig{})
 		if err != nil {
 			return nil, err
 		}
@@ -266,7 +268,7 @@ func TestFailedBuilderCopyAndRetry(t *testing.T) {
 	if err != nil || cached == nil || cached.Records() != 1 {
 		t.Fatalf("retry checkpoint=%v error=%v", cached, err)
 	}
-	r, err := gowarc.NewWarcFileReader(filepath.Join(out, filepath.Base(input)), 0)
+	r, err := gowarc.Open(filepath.Join(out, filepath.Base(input)), gowarc.ReaderConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

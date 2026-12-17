@@ -4,17 +4,18 @@
 package flag
 
 import (
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 const (
 	Repair     = "repair"
-	RepairHelp = `attempt to repair malformed records when possible`
+	RepairHelp = `deprecated: attempt record repair (see warc repair and dedup --add-missing-digests)`
 )
 
 type RepairFlags struct {
+	Always bool
 }
 
 func (r RepairFlags) AddFlags(cmd *cobra.Command) {
@@ -22,7 +23,7 @@ func (r RepairFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (r RepairFlags) Repair() bool {
-	return viper.GetBool(Repair)
+	return r.Always || viper.GetBool(Repair)
 }
 
 func (r RepairFlags) ToWarcRecordOptions() []gowarc.WarcRecordOption {

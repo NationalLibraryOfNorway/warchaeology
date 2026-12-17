@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/publication"
 )
 
@@ -23,6 +24,26 @@ type sharedOutputStage struct {
 	dir   string
 	mu    sync.Mutex
 	files []stagedWARC
+}
+
+// PrepareOutput leaves one-to-one publication to WriterForInput. Shared
+// writers publish only after all inputs finish, even without a checkpoint.
+func (w *WarcWriterConfig) PrepareOutput(ctx context.Context, walker *filewalker.FileWalker) (func(bool) error, error) {
+	if w.OneToOneWriter {
+		return func(bool) error { return w.Close() }, nil
+	}
+	stage, finish, err := w.StageSharedOutput(ctx)
+	if err != nil {
+		return nil, err
+	}
+	previous := walker.SkipDirectory
+	walker.SkipDirectory = func(info os.FileInfo) bool {
+		return os.SameFile(stage, info) || previous != nil && previous(info)
+	}
+	return func(success bool) error {
+		walker.SkipDirectory = previous
+		return finish(success)
+	}, nil
 }
 
 // StageSharedOutput keeps rotated files private until the run is ready to publish.
@@ -43,7 +64,7 @@ func (w *WarcWriterConfig) StageSharedOutput(ctx context.Context) (os.FileInfo, 
 			w.sharedStage = nil
 			err = errors.Join(err, os.RemoveAll(dir))
 		}()
-		if err = w.Publish(); err != nil || !success {
+		if err = w.Close(); err != nil || !success {
 			return err
 		}
 		return w.publishSharedOutput(ctx, stage)

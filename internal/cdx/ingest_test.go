@@ -14,6 +14,9 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
 )
 
 func TestArchiveSchemeIngestAndQueryKeys(t *testing.T) {
@@ -152,5 +155,58 @@ func TestLargeStructuredRequestQuery(t *testing.T) {
 	got, err = RequestQuery("text/plain", strconv.Itoa(len(value)), strings.NewReader(value))
 	if err != nil || got != fmt.Sprintf("__wb_post_sha256=%x", sha256.Sum256([]byte(value))) {
 		t.Fatalf("oversized text key %q, error %v", got, err)
+	}
+}
+
+func TestRequestMetadataUnparseableHeaders(t *testing.T) {
+	for _, method := range []string{"POST", "PUT"} {
+		b := gowarc.NewRecordBuilder(gowarc.Request)
+		b.AddWarcHeader(gowarc.ContentType, "application/http; msgtype=request")
+		if _, err := fmt.Fprintf(b, "%s / HTTP/1.1\r\ninvalid header\r\n\r\nbody", method); err != nil {
+			t.Fatal(err)
+		}
+		record, _, err := b.Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer testcheck.Close(t, record)
+		if h := record.Block().(gowarc.HttpRequestBlock).HttpHeader(); h != nil {
+			t.Fatal("fixture produced parsed headers")
+		}
+		if _, _, err := RequestMetadata(gowarc.Record{WarcRecord: record}); err == nil || !strings.Contains(err.Error(), "invalid HTTP request headers") {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+}
+
+func TestCaptureResponseHeaders(t *testing.T) {
+	for _, tc := range []struct {
+		statusLine string
+		malformed  bool
+	}{{"HTTP/1.1 200 OK", false}, {"HTTP/1.1 bad OK", true}} {
+		b := gowarc.NewRecordBuilder(gowarc.Response)
+		b.AddWarcHeader(gowarc.ContentType, "application/http; msgtype=response")
+		b.AddWarcHeader(gowarc.WarcDate, "2021-01-02T03:04:05Z")
+		b.AddWarcHeader(gowarc.WarcTargetURI, "https://example.org/")
+		if _, err := fmt.Fprintf(b, "%s\r\n\r\nbody", tc.statusLine); err != nil {
+			t.Fatal(err)
+		}
+		record, _, err := b.Build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer testcheck.Close(t, record)
+		headers := record.Block().(gowarc.HttpResponseBlock).HttpHeader()
+		if (headers == nil) != tc.malformed {
+			t.Fatalf("unexpected parsed headers for %q", tc.statusLine)
+		}
+		c, err := NewCapture(gowarc.Record{WarcRecord: record, Position: gowarc.Position{Space: gowarc.Physical}}, "test.warc", "test.warc")
+		if tc.malformed {
+			if err == nil || !strings.Contains(err.Error(), "invalid HTTP response headers") {
+				t.Fatalf("unexpected capture error: %v", err)
+			}
+		} else if err != nil || c.GetHsc() != 200 || c.GetMct() != "" {
+			t.Fatalf("response without Content-Type: %v, %v", c, err)
+		}
 	}
 }

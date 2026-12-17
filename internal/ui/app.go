@@ -13,7 +13,7 @@ import (
 	"sync"
 
 	"github.com/awesome-gocui/gocui"
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/ui/model"
 	widgets "github.com/nationallibraryofnorway/warchaeology/v5/internal/ui/widget"
 )
@@ -288,7 +288,7 @@ func (a *App) loadRecordDetails(g *gocui.Gui, item RecordItem) {
 }
 
 func (a *App) readRecordDetails(g *gocui.Gui, item RecordItem) (err error) {
-	reader, err := gowarc.NewWarcFileReader(item.Path, item.Offset, gowarc.WithBufferTmpDir(a.tmpDir))
+	reader, err := gowarc.Open(item.Path, gowarc.ReaderConfig{Offset: item.Offset}, gowarc.WithBufferTmpDir(a.tmpDir))
 	if err != nil {
 		return err
 	}
@@ -297,6 +297,9 @@ func (a *App) readRecordDetails(g *gocui.Gui, item RecordItem) (err error) {
 	rec, err := reader.Next()
 	if err != nil {
 		return errors.Join(err, rec.Close())
+	}
+	if rec.Offset != item.Offset {
+		return errors.Join(fmt.Errorf("no WARC record at offset %d", item.Offset), rec.Close())
 	}
 	a.recordPanel.PopulateContent(g, rec)
 	a.recordPanel.RenderErrors(g, rec.Validation)

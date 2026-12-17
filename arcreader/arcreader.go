@@ -8,14 +8,14 @@ import (
 	"io"
 	"iter"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/spf13/afero"
 )
 
 type ArcFileReader struct {
 	file           afero.File
 	initialOffset  int64
-	warcReader     gowarc.Unmarshaler
+	warcReader     *unmarshaler
 	countingReader *CountingReader
 	bufferedReader *bufio.Reader
 }
@@ -52,8 +52,7 @@ func (wf *ArcFileReader) Next() (gowarc.Record, error) {
 
 	return gowarc.Record{
 		WarcRecord: record,
-		Offset:     offset,
-		Size:       size,
+		Position:   gowarc.Position{Offset: offset, Size: size, Space: gowarc.Physical},
 		Validation: validation,
 	}, err
 }

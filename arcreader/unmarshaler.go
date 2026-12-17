@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/gzip"
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
 )
 
@@ -26,7 +26,7 @@ type unmarshaler struct {
 	gz         *gzip.Reader
 }
 
-func NewUnmarshaler(opts ...gowarc.WarcRecordOption) gowarc.Unmarshaler {
+func NewUnmarshaler(opts ...gowarc.WarcRecordOption) *unmarshaler {
 	u := &unmarshaler{
 		opts: opts,
 	}

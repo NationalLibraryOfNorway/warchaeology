@@ -6,7 +6,7 @@ package index
 import (
 	"fmt"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -50,11 +50,10 @@ func (f IndexFlags) AddFlags(cmd *cobra.Command) {
 func (f IndexFlags) ToOptions() (*IndexOptions, error) {
 	parser := f.WarcRecordOptionFlags
 	o := &IndexOptions{
-		WarnValidation: parser.LenientValidation(),
-		LongURLKeys:    viper.GetString("long-url-keys"),
-		WaczIndex:      viper.GetString("wacz-index"),
-		WaczConfig: fmt.Sprintf("strict=%t;lenient=%t;lax-host-parsing=%t",
-			parser.StrictValidation(), parser.LenientValidation(), parser.LaxHostParsing()),
+		WarnValidation:    parser.LenientValidation(),
+		LongURLKeys:       viper.GetString("long-url-keys"),
+		WaczIndex:         viper.GetString("wacz-index"),
+		WaczConfig:        parser.ReadProfile(),
 		Fulltext:          viper.GetBool("fulltext"),
 		TextRebuild:       viper.GetBool("fulltext-rebuild"),
 		TextDir:           viper.GetString("fulltext-dir"),

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/spf13/afero"
 )
 
@@ -90,6 +90,9 @@ func TestNedlibReader(t *testing.T) {
 			case gowarc.HttpResponseBlock:
 				for key, value := range test.httpHeaders {
 					httpHeader := v.HttpHeader()
+					if httpHeader == nil {
+						t.Fatal("missing parsed HTTP response headers")
+					}
 					if httpHeader.Get(key) != value {
 						t.Errorf("expected %s: %s, got %s: %s", key, value, key, httpHeader.Get(key))
 					}

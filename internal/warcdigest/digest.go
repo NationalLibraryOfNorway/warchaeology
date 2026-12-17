@@ -18,6 +18,8 @@ import (
 	"strings"
 )
 
+var ErrMismatch = errors.New("digest mismatch")
+
 var ErrRead = errors.New("cannot read complete record")
 
 func Parse(label string) (string, []byte, error) {
@@ -88,7 +90,7 @@ func Verify(label string, r io.Reader) error {
 		return errors.Join(ErrRead, err)
 	}
 	if string(h.Sum(nil)) != string(expected) {
-		return fmt.Errorf("digest mismatch: %s", label)
+		return fmt.Errorf("%w: %s", ErrMismatch, label)
 	}
 	return nil
 }

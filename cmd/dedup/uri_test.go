@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
@@ -36,7 +36,7 @@ func TestURITextPreserved(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := gowarc.NewMarshaler().Marshal(file, rec, 0); err != nil {
+		if _, err := gowarc.WriteRecord(file, rec); err != nil {
 			t.Fatal(err)
 		}
 		if err := rec.Close(); err != nil {
@@ -82,7 +82,7 @@ func TestURITextPreserved(t *testing.T) {
 		if entry.IsDir() {
 			return nil
 		}
-		r, err := gowarc.NewWarcFileReader(name, 0)
+		r, err := gowarc.Open(name, gowarc.ReaderConfig{})
 		if err != nil {
 			return err
 		}

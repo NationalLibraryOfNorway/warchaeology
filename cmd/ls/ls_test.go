@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/spf13/afero"
 )
 
@@ -51,7 +51,7 @@ func BenchmarkListFile(b *testing.B) {
 
 	opts := &ListOptions{
 		writer:            writer,
-		warcRecordOptions: []gowarc.WarcRecordOption{gowarc.WithBufferTmpDir(b.TempDir()), gowarc.WithSkipParseBlock()},
+		warcRecordOptions: []gowarc.WarcRecordOption{gowarc.WithBufferTmpDir(b.TempDir()), gowarc.WithHeaderOnly()},
 	}
 
 	for b.Loop() {

@@ -25,6 +25,7 @@ import (
 	"testing"
 
 	"github.com/julienschmidt/httprouter"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/validate"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
@@ -1070,7 +1071,7 @@ func TestServeReturnsQueuedIngestionFailure(t *testing.T) {
 		}
 	}
 	err := executeCaptureCommand(t, "serve", "--address=127.0.0.1:0", "--concurrency=1", "--index-dir", t.TempDir(), dir)
-	if err == nil || !strings.Contains(err.Error(), "incomplete archive") {
+	if tail, ok := errors.AsType[*gowarc.IncompleteRecordError](err); !ok || !tail.Final || tail.Stage != gowarc.RecordVersion {
 		t.Fatalf("serve = %v", err)
 	}
 }
@@ -1174,7 +1175,7 @@ func TestRepairedConversionResumes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "5 errors") {
+	if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "4 errors") {
 		t.Fatalf("cached diagnostics: %v", err)
 	}
 	after, err := os.Stat(path)
@@ -1271,10 +1272,15 @@ func TestDedupDiscardsIncompleteIdentity(t *testing.T) {
 	}
 }
 
-func TestForcedCommandsReachLastMember(t *testing.T) {
+func forcedInput(t *testing.T, gap bool) string {
+	t.Helper()
 	var compressed bytes.Buffer
 	for i := 1; i <= 3; i++ {
 		record := resourceBytes(i)
+		if i == 2 && gap {
+			compressed.WriteString("boundary junk")
+			continue
+		}
 		if i == 2 {
 			record = bytes.Replace(record, []byte("WARC-Type: resource"), []byte("WARC-Type: unknown"), 1)
 		}
@@ -1290,6 +1296,26 @@ func TestForcedCommandsReachLastMember(t *testing.T) {
 	if err := os.WriteFile(src, compressed.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return src
+}
+
+func TestForceDoesNotSkipStrictFailures(t *testing.T) {
+	src := forcedInput(t, false)
+	for _, command := range []string{"cat", "ls", "validate", "convert warc"} {
+		t.Run(command, func(t *testing.T) {
+			args := append(strings.Fields(command), "--strict", "--force", "--nth", "2", src)
+			if command == "convert warc" {
+				args = append(args, "--one-to-one", "--output-dir", t.TempDir(), "--min-disk-free=0")
+			}
+			if err := executeCaptureCommand(t, args...); err == nil {
+				t.Fatal("force skipped strict validation failure")
+			}
+		})
+	}
+}
+
+func TestForcedCommandsReachLastMember(t *testing.T) {
+	src := forcedInput(t, true)
 	for _, command := range []string{"cat", "ls"} {
 		for _, tc := range []struct {
 			name        string
@@ -1309,8 +1335,8 @@ func TestForcedCommandsReachLastMember(t *testing.T) {
 				os.Stdout = output
 				defer func() { os.Stdout = previous; testcheck.Close(t, output) }()
 				args := append([]string{command, "--strict", src}, tc.flags...)
-				if err := executeCaptureCommand(t, args...); err != nil && tc.last {
-					t.Fatal(err)
+				if err := executeCaptureCommand(t, args...); (err == nil) != tc.last {
+					t.Fatalf("last member expected=%t, error=%v", tc.last, err)
 				}
 				data, err := os.ReadFile(output.Name())
 				if err != nil {
@@ -1330,24 +1356,27 @@ func TestForcedCommandsReachLastMember(t *testing.T) {
 			args = append(args, "warc", "--one-to-one", "--compress=false", "--output-dir", out, "--min-disk-free=0")
 		}
 		args = append(args, "--strict", "--force", "--keep-index", "--index-dir", idx, src)
-		if err := executeCaptureCommand(t, args...); err != nil {
-			t.Fatal(err)
+		if err := executeCaptureCommand(t, args...); err == nil {
+			t.Fatal("gap was not reported")
 		}
 		if command == "convert" {
-			data, err := os.ReadFile(filepath.Join(out, "input.warc"))
-			if err != nil || !bytes.Contains(data, []byte("https://example.org/3")) {
-				t.Fatalf("last record missing: %v", err)
+			if _, err := os.Stat(filepath.Join(out, "input.warc")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("unexpected publication after validation finding: %v", err)
 			}
 		}
 		files := openCommandCheckpoints(t, command, idx)
 		r, err := files.GetFileStats(src)
 		testcheck.Close(t, files)
-		if command == "validate" {
-			if err := executeCaptureCommand(t, "validate", "--strict", "--keep-index", "--index-dir", idx, src); err == nil {
-				t.Fatal("strict retry accepted malformed member")
+		if command == "convert" {
+			if err != nil || r != nil {
+				t.Fatalf("unexpected conversion checkpoint %v, %v", r, err)
 			}
+			continue
 		}
-		if err != nil || r == nil || r.Records() != 2 {
+		if err := executeCaptureCommand(t, "validate", "--strict", "--keep-index", "--index-dir", idx, src); err == nil {
+			t.Fatal("strict retry accepted malformed member")
+		}
+		if err != nil || r == nil || r.Records() != 2 || r.ErrorCount() != 1 {
 			t.Fatalf("%s checkpoint %v, %v", command, r, err)
 		}
 	}

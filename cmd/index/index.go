@@ -17,7 +17,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/index/reset"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
@@ -381,7 +381,7 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		positional = &inflatedMember{ctx: ctx, source: file, cache: cache}
 		input = io.NewSectionReader(positional, 0, info.Size())
 	}
-	reader, err := gowarc.NewWarcFileReaderFromStream(input, o.Offset, o.WarcRecordOptions...)
+	reader, err := warc.NewReader(input, o.Offset, o.Force, false, o.WarcRecordOptions...)
 	if err != nil {
 		if input == file {
 			err = errors.Join(err, file.Close())
@@ -433,23 +433,30 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		}
 		return nil
 	}
-	records := warc.Records(ctx, reader, o.Force, path)
-	if !o.Force {
-		records = warc.CheckCoverage(records, positional, info.Size(), o.Offset)
-	}
+	var gap bool
+	warn := warc.LogRecovery(path)
+	records := warc.Records(ctx, reader, func(finding error) {
+		if _, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
+			gap = true
+		}
+		warn(finding)
+	})
 	for rec, e := range records {
 		if e != nil {
 			return result, warc.ErrorFrom(rec, e)
 		}
 		if o.WarnValidation && len(rec.Validation) > 0 {
-			slog.Warn("Indexing record with validation findings", "path", path, "offset", rec.Offset, "error", errors.Join(rec.Validation...))
+			warc.ReportValidation(rec, func(finding error) {
+				slog.Warn("Indexing record with validation findings", "path", path, "offset", rec.Offset, "error", finding)
+			})
 		}
 		result.IncrRecords()
 		c, accept, method, query, e := o.captureRecord(positional, rec, source, filename)
 		if e != nil {
 			return result, warc.ErrorFrom(rec, e)
 		}
-		paired := o.PostAppend && pair(pending, c, pendingMethod, pendingQuery, method, query)
+		paired := o.PostAppend && !gap && pair(pending, c, pendingMethod, pendingQuery, method, query)
+		gap = false
 
 		if e = emit(pending, pendingAccept); e != nil {
 			return result, e
@@ -537,6 +544,18 @@ func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source
 	if err != nil {
 		return
 	}
+	if warc.RawFallback(rec.Validation) || warc.UnparsedHTTP(rec.WarcRecord) {
+		c, err = cdx.CaptureFromWARCHeaders(rec, source, filename)
+		if err == nil {
+			// The encapsulation type and declared digest do not describe
+			// a verified HTTP payload. Never hash the entire message as one.
+			c.Mct, c.Dig = "", ""
+			if o.Filter != nil {
+				accept = accept && o.Filter.AcceptCapture(rec.WarcRecord, "", 0)
+			}
+		}
+		return
+	}
 	c, err = cdx.NewCapture(rec, source, filename)
 	if err != nil {
 		return
@@ -544,7 +563,9 @@ func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source
 	if c.GetHsc() >= 300 && c.GetHsc() < 400 && (cdx.IsLegacy(o.format) || o.format == badgerFormat) {
 		var location string
 		if response, ok := rec.WarcRecord.Block().(gowarc.HttpResponseBlock); ok {
-			location = response.HttpHeader().Get("Location")
+			if headers := response.HttpHeader(); headers != nil {
+				location = headers.Get("Location")
+			}
 		} else if rec.WarcRecord.Type() == gowarc.Revisit {
 			_, header := cdx.RevisitResponse(rec.WarcRecord)
 			location = header.Get("Location")
@@ -633,12 +654,12 @@ func pair(previous, current *cdx.Capture, previousMethod, previousQuery, method,
 	if previous == nil || previous.GetUri() != current.GetUri() || current.GetRct() != previous.GetRid() {
 		return false
 	}
-	if previous.GetSrt() == "request" && canPairWithRequest(current) {
+	if previousMethod != "" && previous.GetSrt() == "request" && canPairWithRequest(current) {
 		cdx.Augment(current, previousMethod, previousQuery)
 		previous.Ssu = current.GetSsu()
 		return true
 	}
-	if current.GetSrt() == "request" && canPairWithRequest(previous) {
+	if method != "" && current.GetSrt() == "request" && canPairWithRequest(previous) {
 		cdx.Augment(previous, method, query)
 		current.Ssu = previous.GetSsu()
 		return true

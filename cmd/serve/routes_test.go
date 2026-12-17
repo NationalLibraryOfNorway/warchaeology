@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -20,12 +21,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	indexcmd "github.com/nationallibraryofnorway/warchaeology/v5/cmd/index"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/api"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/searchui"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
@@ -213,6 +216,31 @@ func TestRawReplayRequiresOptIn(t *testing.T) {
 	}
 }
 
+type trackedRecord struct {
+	gowarc.WarcRecord
+	closed bool
+}
+
+func (r *trackedRecord) Close() error {
+	r.closed = true
+	return r.WarcRecord.Close()
+}
+
+type trackingRecordLoader struct {
+	loader.FileStorageLoader
+	records []*trackedRecord
+}
+
+func (l *trackingRecordLoader) RecordByStorageRef(ctx context.Context, ref string) (gowarc.WarcRecord, error) {
+	record, err := l.FileStorageLoader.RecordByStorageRef(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	r := &trackedRecord{WarcRecord: record}
+	l.records = append(l.records, r)
+	return r, nil
+}
+
 func TestRawReplayVerifiesURIDateRevisitDonor(t *testing.T) {
 	const uri = "https://example.org/"
 	const donorURI = "https://example.org/donor/"
@@ -232,9 +260,14 @@ func TestRawReplayVerifiesURIDateRevisitDonor(t *testing.T) {
 		want      int
 		duplicate string
 	}{
+		{"unparseable donor headers", donorDate, digest, http.StatusInternalServerError, ""},
 		{"POST donor", donorDate, digest, http.StatusOK, ""},
 		{"exact donor", donorDate, digest, http.StatusOK, ""},
 		{"identical donors", donorDate, digest, http.StatusOK, "donor"},
+		{"different donor payloads", donorDate, digest, http.StatusOK, "different payload"},
+		{"request with matching payload", donorDate, digest, http.StatusOK, "request"},
+		{"response with stale matching digest", donorDate, digest, http.StatusOK, "stale digest"},
+		{"linked revisit with stale digest", donorDate, digest, http.StatusOK, "linked revisit"},
 		{"conflicting donors", donorDate, digest, http.StatusInternalServerError, "other"},
 		{"missing donor", donorDate.Add(time.Second), digest, http.StatusNotFound, ""},
 		{"different payload", donorDate, "sha1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", http.StatusInternalServerError, ""},
@@ -243,7 +276,14 @@ func TestRawReplayVerifiesURIDateRevisitDonor(t *testing.T) {
 			ctx := t.Context()
 			dir := t.TempDir()
 			source := filepath.Join(dir, "captures.warc")
-			full := warc("response", donorURI, donorDate, donorID, "", "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Record: donor\r\n\r\n"+payload)
+			donorHeaders := ""
+			if tc.duplicate == "stale digest" {
+				donorHeaders = fmt.Sprintf("WARC-Payload-Digest: sha256:%x\r\n", sha256.Sum256([]byte(payload)))
+			}
+			full := warc("response", donorURI, donorDate, donorID, donorHeaders, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Record: donor\r\n\r\n"+payload)
+			if tc.name == "unparseable donor headers" {
+				full = strings.Replace(full, "HTTP/1.1 200 OK", "HTTP/1.1 bad OK", 1)
+			}
 			headers := "WARC-Profile: http://netpreserve.org/warc/1.1/revisit/identical-payload-digest\r\nWARC-Refers-To-Target-URI: " + donorURI + "\r\nWARC-Refers-To-Date: " + tc.date.Format(time.RFC3339Nano) + "\r\nWARC-Payload-Digest: " + tc.digest + "\r\n"
 			revisit := warc("revisit", uri, revisitDate, revisitID, headers, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Record: revisit\r\n\r\n")
 			if err := os.WriteFile(source, []byte(full+revisit), 0600); err != nil {
@@ -283,7 +323,25 @@ func TestRawReplayVerifiesURIDateRevisitDonor(t *testing.T) {
 			}
 			if tc.duplicate != "" {
 				copyPath := filepath.Join(dir, "second.warc")
-				copyRecord := strings.Replace(full, "X-Record: donor", "X-Record: "+tc.duplicate, 1)
+				body := payload
+				if tc.duplicate == "different payload" {
+					body = "else"
+				}
+				copyRecord := warc("response", donorURI, donorDate, donorID, "", "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Record: "+tc.duplicate+"\r\n\r\n"+body)
+				switch tc.duplicate {
+				case "request":
+					copyRecord = warc("request", donorURI, donorDate, "urn:uuid:20add669-b781-4c66-977c-e50e280a69eb", "",
+						"POST /donor/ HTTP/1.1\r\nHost: example.org\r\nContent-Length: 4\r\n\r\n"+payload)
+					copyRecord = strings.Replace(copyRecord, "msgtype=response", "msgtype=request", 1)
+				case "stale digest":
+					copyRecord = warc("response", donorURI, donorDate, "urn:uuid:20add669-b781-4c66-977c-e50e280a69ec",
+						"WARC-Payload-Digest: "+digest+"\r\n", "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nelse")
+				case "linked revisit":
+					linkHeaders := "WARC-Profile: http://netpreserve.org/warc/1.1/revisit/identical-payload-digest\r\n" +
+						"WARC-Refers-To: <" + donorID + ">\r\nWARC-Payload-Digest: sha1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\r\n"
+					copyRecord = warc("revisit", donorURI, donorDate, "urn:uuid:20add669-b781-4c66-977c-e50e280a69ed", linkHeaders,
+						"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n")
+				}
 				if err := os.WriteFile(copyPath, []byte(copyRecord), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -294,6 +352,26 @@ func TestRawReplayVerifiesURIDateRevisitDonor(t *testing.T) {
 				}
 			}
 			handler := (&ServeOptions{allowSameOriginReplay: true}).databaseHandler(ctx, db)
+			if tc.name == "unparseable donor headers" {
+				w := httptest.NewRecorder()
+				handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/warcserver/web/20260101120000id_/"+donorURI, nil))
+				if w.Code != http.StatusInternalServerError || !strings.Contains(w.Body.String(), "invalid archived HTTP response headers") {
+					t.Fatalf("malformed replay: %d %s", w.Code, w.Body.String())
+				}
+				records := &trackingRecordLoader{}
+				l := loader.Loader{RecordLoader: records, TargetCaptures: db.VisitCapturesByTarget}
+				ref := fmt.Sprintf("warcfile:%s#%d", source, len(full))
+				donor, err := l.RevisitDonor(ctx, &cdx.Capture{Ref: ref})
+				if donor != nil || err == nil || !strings.Contains(err.Error(), "invalid HTTP response headers in donor") {
+					t.Fatalf("malformed donor: %v, %v", donor, err)
+				}
+				for _, record := range records.records {
+					if !record.closed {
+						t.Fatalf("unclosed record %s", record.RecordId())
+					}
+				}
+				return
+			}
 			w := httptest.NewRecorder()
 			handler.ServeHTTP(w, httptest.NewRequestWithContext(ctx, http.MethodGet, "/warcserver/web/20260101130000id_/"+uri, nil))
 			if w.Code != tc.want {

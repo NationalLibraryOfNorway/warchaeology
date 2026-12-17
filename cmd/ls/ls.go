@@ -11,7 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filter"
@@ -124,9 +124,11 @@ func (f ListFlags) ToListOptions() (*ListOptions, error) {
 		return nil, fmt.Errorf("failed to read from source file: %w", err)
 	}
 
-	opts := f.WarcRecordOptionFlags.ToWarcRecordOptions()
-	if !f.WarcRecordOptionFlags.StrictValidation() && !fieldsNeedParsedBlock(f.Fields()) {
-		opts = append(opts, gowarc.WithSkipParseBlock())
+	var opts []gowarc.WarcRecordOption
+	if !f.WarcRecordOptionFlags.StrictValidation() && !fieldsNeedParsedBlock(f.Fields()) && !filter.NeedsBlock() {
+		opts = append(f.WarcRecordOptionFlags.ToWarcRecordOptions(), gowarc.WithHeaderOnly())
+	} else {
+		opts = f.WarcRecordOptionFlags.FullReadOptions()
 	}
 
 	var writer Writer
@@ -219,13 +221,13 @@ func (o *ListOptions) handleFile(ctx context.Context, fs afero.Fs, path string) 
 	if err != nil {
 		return err
 	}
-	warcFileReader, err := gowarc.NewWarcFileReaderFromStream(f, o.offset, o.warcRecordOptions...)
+	warcFileReader, err := warc.NewReader(f, o.offset, o.force, false, o.warcRecordOptions...)
 	if err != nil {
 		return errors.Join(err, f.Close())
 	}
 	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
 
-	raw := warc.Records(ctx, warcFileReader, o.force, path)
+	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), warc.LogRecovery(path), nil)
 
 	records := warc.Compose(raw, o.filter, o.recordNum, o.recordCount)
 	for record, err := range records {

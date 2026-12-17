@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
@@ -45,7 +45,7 @@ func TestARCWarcinfoVersion(t *testing.T) {
 	if err != nil || len(names) != 1 {
 		t.Fatalf("output = %v, %v", names, err)
 	}
-	r, err := gowarc.NewWarcFileReader(names[0], 0)
+	r, err := gowarc.Open(names[0], gowarc.ReaderConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

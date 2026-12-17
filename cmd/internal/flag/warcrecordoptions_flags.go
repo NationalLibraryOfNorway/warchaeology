@@ -4,9 +4,10 @@
 package flag
 
 import (
+	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -34,6 +35,7 @@ func (f WarcRecordOptionFlags) AddFlags(cmd *cobra.Command) {
 	flags.String(TempDir, os.TempDir(), TempDirHelp)
 	flags.Bool(StrictValidation, false, StrictValidationHelp)
 	flags.Bool(LenientValidation, false, LenientValidationHelp)
+	cmd.MarkFlagsMutuallyExclusive(StrictValidation, LenientValidation)
 	flags.Bool(LaxHostParsing, false, LaxHostParsingHelp)
 }
 
@@ -57,9 +59,27 @@ func (f WarcRecordOptionFlags) ToWarcRecordOptions() []gowarc.WarcRecordOption {
 	return f.recordOptions(false)
 }
 
+// ReadProfile identifies the parser and validation rules used for a retained scan.
+func (f WarcRecordOptionFlags) ReadProfile() string {
+	return fmt.Sprintf("gowarc=5.1;strict=%t;lenient=%t;lax-host-parsing=%t", f.StrictValidation(), f.LenientValidation(), f.LaxHostParsing())
+}
+
+// FullReadOptions retains complete blocks on embedded parse failures.
+// Strict reads must expose those failures to the caller.
+func (f WarcRecordOptionFlags) FullReadOptions() []gowarc.WarcRecordOption {
+	return f.withFallback(f.ToWarcRecordOptions())
+}
+
+func (f WarcRecordOptionFlags) withFallback(opts []gowarc.WarcRecordOption) []gowarc.WarcRecordOption {
+	if !f.StrictValidation() {
+		opts = append(opts, gowarc.WithRawBlockFallback())
+	}
+	return opts
+}
+
 // IndexRecordOptions keeps protocol blocks available for capture metadata extraction.
 func (f WarcRecordOptionFlags) IndexRecordOptions() []gowarc.WarcRecordOption {
-	return f.recordOptions(true)
+	return f.withFallback(f.recordOptions(true))
 }
 
 func (f WarcRecordOptionFlags) recordOptions(parseBlocks bool) []gowarc.WarcRecordOption {
@@ -75,7 +95,7 @@ func (f WarcRecordOptionFlags) recordOptions(parseBlocks bool) []gowarc.WarcReco
 		}
 	}
 	if f.StrictValidation() {
-		options = append(options, gowarc.WithStrictValidation())
+		options = append(options, gowarc.WithStrictValidation(), gowarc.WithBlockErrorPolicy(gowarc.ErrFail))
 	}
 	if f.LaxHostParsing() {
 		options = append(options, gowarc.WithUrlParserOptions(url.WithLaxHostParsing()))

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 )
 
 type RecordFilter struct {
@@ -54,14 +54,19 @@ func WithMimeType(mimeTypes []string) func(*RecordFilter) {
 	}
 }
 
+func (f *RecordFilter) NeedsBlock() bool {
+	return f != nil && (f.hasStatus || len(f.mime) > 0)
+}
+
 func (f *RecordFilter) Accept(wr gowarc.WarcRecord) bool {
 	if !f.acceptIdentity(wr) {
 		return false
 	}
 
 	// Check HTTP response code
-	if v, ok := wr.Block().(gowarc.HttpResponseBlock); ok {
-		if f.hasStatus && (v.HttpStatusCode() < f.fromStatus || v.HttpStatusCode() >= f.toStatus) {
+	if f.hasStatus {
+		v, ok := wr.Block().(gowarc.HttpResponseBlock)
+		if !ok || v.HttpHeader() == nil || v.HttpStatusCode() < f.fromStatus || v.HttpStatusCode() >= f.toStatus {
 			return false
 		}
 	}

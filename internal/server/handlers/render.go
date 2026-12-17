@@ -9,28 +9,14 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 )
 
 // RenderRecord renders gowarc.WarcRecord rec as a binary stream.
 func RenderRecord(w http.ResponseWriter, rec gowarc.WarcRecord) (int64, error) {
 	w.Header().Add("Content-Type", "application/octet-stream")
 
-	marshaler := gowarc.NewMarshaler()
-
-	var err error
-	var written int64
-	var n int64
-
-	continuation := rec
-	for continuation != nil {
-		continuation, n, err = marshaler.Marshal(w, continuation, 0)
-		written += n
-		if err != nil {
-			break
-		}
-	}
-	return written, err
+	return gowarc.WriteRecord(w, rec)
 }
 
 func RenderRedirect(w http.ResponseWriter, location string) {

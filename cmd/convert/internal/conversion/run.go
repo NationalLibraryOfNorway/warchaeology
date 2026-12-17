@@ -19,7 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/diskspace"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
@@ -31,13 +32,14 @@ import (
 )
 
 type RunOptions struct {
+	ReadProfile string
 	Walker      *filewalker.FileWalker
 	Index       *index.FileIndex
 	Writer      *warcwriterconfig.WarcWriterConfig
 	Open        hooks.OpenInputFileHook
 	Close       hooks.CloseInputFileHook
 	Concurrency int
-	MinimumFree int64
+	MinimumFree bytesize.Size
 	Continue    bool
 	Repair      bool
 	outputErr   error
@@ -59,18 +61,9 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-	finishOutput := func(bool) error { return o.Writer.Publish() }
-	if o.Index != nil && !o.Writer.OneToOneWriter {
-		stage, finish, err := o.Writer.StageSharedOutput(ctx)
-		if err != nil {
-			return err
-		}
-		finishOutput = finish
-		previous := o.Walker.SkipDirectory
-		o.Walker.SkipDirectory = func(info os.FileInfo) bool {
-			return os.SameFile(stage, info) || previous != nil && previous(info)
-		}
-		defer func() { o.Walker.SkipDirectory = previous }()
+	finishOutput, err := o.Writer.PrepareOutput(ctx, o.Walker)
+	if err != nil {
+		return err
 	}
 	pool := workerpool.New(ctx, o.Concurrency)
 	o.Walker.WaitForReaders = pool.Wait
@@ -146,9 +139,10 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 var errDisk = errors.New("output disk space check failed")
 
 type checkpointVersion struct {
-	Source    []byte
-	Output    string
-	FirstDate *time.Time
+	ReadProfile string
+	Source      []byte
+	Output      string
+	FirstDate   *time.Time
 }
 
 type completedInput struct {
@@ -180,6 +174,9 @@ func checkArchiveOutput(dir string) error {
 }
 
 func (o RunOptions) reuseCheckpoint(path string, records int64, previous checkpointVersion, currentSource []byte) (bool, error) {
+	if previous.ReadProfile != o.ReadProfile {
+		return false, fmt.Errorf("conversion checkpoint has incompatible read settings for %s, use a fresh index and output directory", path)
+	}
 	output := o.Writer.OutDir
 	if previous.Output != "" && previous.Output != output {
 		return false, fmt.Errorf("conversion checkpoint belongs to output directory %q, use a fresh index for %q", previous.Output, output)
@@ -253,7 +250,7 @@ func (o RunOptions) process(ctx context.Context, fs afero.Fs, path string, handl
 	if key == "" || err != nil || result == nil || result.ErrorCount() > 0 && !o.Repair {
 		return completed, err
 	}
-	version, err := json.Marshal(checkpointVersion{Source: sourceVersion, Output: o.Writer.OutDir, FirstDate: date})
+	version, err := json.Marshal(checkpointVersion{ReadProfile: o.ReadProfile, Source: sourceVersion, Output: o.Writer.OutDir, FirstDate: date})
 	if err != nil {
 		return completed, err
 	}
@@ -268,19 +265,15 @@ func (o RunOptions) process(ctx context.Context, fs afero.Fs, path string, handl
 }
 
 // WriteRecord counts a converted record after the writer acknowledges it.
-func WriteRecord(w *gowarc.WarcFileWriter, rec gowarc.WarcRecord, result stat.Result) error {
-	responses := w.Write(rec)
-	if len(responses) == 0 {
-		return os.ErrClosed
-	}
-	if err := responses[0].Err; err != nil {
+func WriteRecord(w warcwriterconfig.Writer, rec gowarc.WarcRecord, result stat.Result) error {
+	if _, err := w.Write(rec); err != nil {
 		return err
 	}
 	result.IncrRecords()
 	return nil
 }
 
-type GetWriter func(string, time.Time) (*gowarc.WarcFileWriter, error)
+type GetWriter func(string, time.Time) (warcwriterconfig.Writer, error)
 type FileHandler func(context.Context, afero.Fs, string, GetWriter) (stat.Result, error)
 
 // ConvertFile scopes publication to one input, including its input hooks.
@@ -292,7 +285,7 @@ func (o RunOptions) ConvertFile(ctx context.Context, fs afero.Fs, path string, h
 func (o RunOptions) convertFile(ctx context.Context, fs afero.Fs, path string, handle FileHandler, sourceVersion []byte) (stat.Result, *time.Time, error) {
 	var finish func(bool) error
 	var firstDate *time.Time
-	get := func(name string, date time.Time) (*gowarc.WarcFileWriter, error) {
+	get := func(name string, date time.Time) (warcwriterconfig.Writer, error) {
 		writer, done, err := o.Writer.WriterForInput(ctx, name, date)
 		finish = done
 		if done != nil {

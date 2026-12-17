@@ -19,7 +19,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 )
 
 // RequestQuery follows the pinned cdxj-indexer extraction rules. AMF is treated
@@ -310,14 +310,18 @@ func RequestMetadata(rec gowarc.Record) (method, query string, err error) {
 	if method != http.MethodPost && method != http.MethodPut {
 		return method, "", nil
 	}
+	headers := b.HttpHeader()
+	if headers == nil {
+		return "", "", fmt.Errorf("invalid HTTP request headers in record %s", rec.WarcRecord.RecordId())
+	}
 	r, err := b.PayloadBytes()
 	if err != nil {
 		return "", "", err
 	}
-	if b.HttpHeader().Get("Content-Length") == "" && len(b.HttpHeader().Values("Content-Length")) > 0 {
+	if headers.Get("Content-Length") == "" && len(headers.Values("Content-Length")) > 0 {
 		return method, "", nil
 	}
-	query, err = RequestQuery(b.HttpHeader().Get("Content-Type"), b.HttpHeader().Get("Content-Length"), r)
+	query, err = RequestQuery(headers.Get("Content-Type"), headers.Get("Content-Length"), r)
 	return
 }
 

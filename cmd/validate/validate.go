@@ -13,7 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/diskspace"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
@@ -52,18 +52,16 @@ type ValidateOptions struct {
 }
 
 type validationProfile struct {
-	Force          bool
-	RecordNumber   int
-	RecordLimit    int
-	Offset         int64
-	HashAlgorithm  string
-	Strict         bool
-	Lenient        bool
-	LaxHostParsing bool
-	ResponseCode   string
-	RecordIDs      []string
-	RecordTypes    []string
-	MIMETypes      []string
+	ReadProfile   string
+	Force         bool
+	RecordNumber  int
+	RecordLimit   int
+	Offset        int64
+	HashAlgorithm string
+	ResponseCode  string
+	RecordIDs     []string
+	RecordTypes   []string
+	MIMETypes     []string
 }
 
 func NewValidateFlags() ValidateFlags {
@@ -150,7 +148,7 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 		recordCount:        f.WarcIteratorFlags.Limit(),
 		force:              f.WarcIteratorFlags.Force(),
 		offset:             f.WarcIteratorFlags.Offset(),
-		warcRecordOptions:  f.WarcRecordOptionFlags.ToWarcRecordOptions(),
+		warcRecordOptions:  f.WarcRecordOptionFlags.FullReadOptions(),
 		openInputFileHook:  openInputFileHook,
 		closeInputFileHook: closeInputFileHook,
 	}
@@ -166,18 +164,16 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 			return nil, fmt.Errorf("failed to create file index: %w", err)
 		}
 		profile, err := json.Marshal(validationProfile{
-			Force:          o.force,
-			RecordNumber:   o.recordNum,
-			RecordLimit:    o.recordCount,
-			Offset:         o.offset,
-			HashAlgorithm:  o.hashFunction,
-			Strict:         f.WarcRecordOptionFlags.StrictValidation(),
-			Lenient:        f.WarcRecordOptionFlags.LenientValidation(),
-			LaxHostParsing: f.WarcRecordOptionFlags.LaxHostParsing(),
-			ResponseCode:   f.FilterFlags.ResponseCode(),
-			RecordIDs:      f.FilterFlags.RecordId(),
-			RecordTypes:    f.FilterFlags.RecordType(),
-			MIMETypes:      f.FilterFlags.MimeType(),
+			ReadProfile:   f.WarcRecordOptionFlags.ReadProfile(),
+			Force:         o.force,
+			RecordNumber:  o.recordNum,
+			RecordLimit:   o.recordCount,
+			Offset:        o.offset,
+			HashAlgorithm: o.hashFunction,
+			ResponseCode:  f.FilterFlags.ResponseCode(),
+			RecordIDs:     f.FilterFlags.RecordId(),
+			RecordTypes:   f.FilterFlags.RecordType(),
+			MIMETypes:     f.FilterFlags.MimeType(),
 		})
 		if err != nil {
 			return nil, err
@@ -249,28 +245,42 @@ func (o *ValidateOptions) Run() (runErr error) {
 		runErr = errors.Join(runErr, processingErr, ctx.Err())
 	}()
 
-	results := make(chan stat.Result)
+	type scan struct {
+		result stat.Result
+		err    error
+	}
+	results := make(chan scan)
 	go func() {
 		defer close(done)
 
 		stats := stat.NewStats()
+		var incomplete int
 		defer func() {
-			slog.Info("Total", "files", stats.Files, "errors", stats.Errors, "records", stats.Records)
+			slog.Info("Total", "files", stats.Files, "errors", stats.Errors, "records", stats.Records, "incomplete", incomplete)
 		}()
 
-		for result := range results {
+		for item := range results {
+			result := item.result
 			slog := slog.With("path", result.Name())
+			message := "Validated file"
+			if item.err != nil {
+				incomplete++
+				message = "Incomplete validation scan"
+				if processingErr == nil || diskspace.Exhausted(item.err) {
+					processingErr = fmt.Errorf("%s: %w", result.Name(), item.err)
+				}
+			}
 			for _, err := range result.Errors() {
 				if diskspace.Exhausted(err) {
 					processingErr = fmt.Errorf("%s: %w", result.Name(), err)
 				}
 				if recordErr, ok := errors.AsType[warc.RecordError](err); ok {
-					slog.Error("Validation error", "error", recordErr.Error(), "offset", recordErr.Offset())
+					slog.Error("Validation error", "error", recordErr.Error(), recordErr.OffsetAttr())
 				} else {
 					slog.Error("Validation error", "error", err.Error())
 				}
 			}
-			slog.Info("Validated file", "errors", result.ErrorCount(), "records", result.Records())
+			slog.Info(message, "errors", result.ErrorCount(), "records", result.Records())
 			stats.Merge(result)
 		}
 		if stats.Errors > 0 && processingErr == nil {
@@ -298,7 +308,7 @@ func (o *ValidateOptions) Run() (runErr error) {
 				result.AddError(err)
 			}
 
-			results <- result
+			results <- scan{result: result, err: err}
 		})
 	})
 	if diskspace.Exhausted(walkErr) {
@@ -326,20 +336,13 @@ func (o *ValidateOptions) handleFile(ctx context.Context, fs afero.Fs, path stri
 		result.SetHash(countingReader.Hash())
 	}()
 
-	warcFileReader, err := gowarc.NewWarcFileReaderFromStream(countingReader, o.offset, o.warcRecordOptions...)
+	warcFileReader, err := warc.NewReader(countingReader, o.offset, o.force, false, o.warcRecordOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create warc file reader: %w", err)
 	}
 	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
 
-	raw := warc.Records(ctx, warcFileReader, o.force, path)
-	if !o.force && o.offset == 0 && o.recordNum <= 0 && o.recordCount <= 0 {
-		info, err := file.Stat()
-		if err != nil {
-			return result, err
-		}
-		raw = warc.CheckCoverage(raw, file, info.Size(), 0)
-	}
+	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), result.AddError, nil)
 	records := warc.Compose(raw, o.filter, o.recordNum, o.recordCount)
 	for record, err := range records {
 		if err != nil {
@@ -347,9 +350,7 @@ func (o *ValidateOptions) handleFile(ctx context.Context, fs afero.Fs, path stri
 		}
 
 		result.IncrRecords()
-		for _, err := range record.Validation {
-			result.AddError(warc.ErrorFrom(record, err))
-		}
+		warc.ReportValidation(record, result.AddError)
 		if err := record.Close(); err != nil {
 			return result, err
 		}

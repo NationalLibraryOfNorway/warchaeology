@@ -9,18 +9,21 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 )
 
-func NewIdentityNamer(path, filePrefix, dir string) gowarc.WarcFileNameGenerator {
+// IdentityBase returns the input name without its archive and compression suffixes.
+func IdentityBase(path string) string {
 	basename := filepath.Base(path)
 	basename = strings.TrimSuffix(basename, ".gz")
 	basename = strings.TrimSuffix(basename, ".arc")
-	basename = strings.TrimSuffix(basename, ".warc")
+	return strings.TrimSuffix(basename, ".warc")
+}
 
+func NewIdentityNamer(path, filePrefix, dir string) gowarc.WarcFileNameGenerator {
 	return &gowarc.PatternNameGenerator{
 		Pattern:   "%{prefix}s.%{ext}s",
-		Prefix:    filePrefix + basename,
+		Prefix:    filePrefix + IdentityBase(path),
 		Directory: dir,
 	}
 }

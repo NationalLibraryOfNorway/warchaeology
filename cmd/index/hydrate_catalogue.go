@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
@@ -287,7 +287,7 @@ func (m mountedWARCs) RecordByStorageRef(ctx context.Context, ref string) (gowar
 		if offset < 0 || offset >= size || c.GetRle() <= 0 || c.GetRle() > size-offset {
 			return fmt.Errorf("indexed record range outside archive")
 		}
-		r, err := gowarc.NewWarcFileReaderFromStream(io.NewSectionReader(archiveReader{ctx, f}, 0, size), offset,
+		r, err := gowarc.NewReader(io.NewSectionReader(archiveReader{ctx, f}, 0, size), gowarc.ReaderConfig{Offset: offset},
 			gowarc.WithSyntaxErrorPolicy(gowarc.ErrIgnore), gowarc.WithSpecViolationPolicy(gowarc.ErrWarn))
 		if err != nil {
 			return err
