@@ -18,9 +18,9 @@ import (
 
 	"github.com/blevesearch/bleve/v2"
 	"github.com/blevesearch/bleve/v2/search"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
 )
 
 type Status struct {

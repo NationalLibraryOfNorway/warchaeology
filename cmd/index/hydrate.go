@@ -17,10 +17,10 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipnum"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipnum"
 	"github.com/spf13/cobra"
 )
 

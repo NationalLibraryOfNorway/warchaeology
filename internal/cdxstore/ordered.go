@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
 )
 
 // exactCursor merges legacy inline rows with overflow rows for the same URL.

@@ -4,7 +4,7 @@
 package build
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/zipnum/internal/command"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/zipnum/internal/command"
 	"github.com/spf13/cobra"
 )
 

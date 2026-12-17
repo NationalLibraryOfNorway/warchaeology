@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filter"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 )
 
 func TestFilterLimitAndNth(t *testing.T) {

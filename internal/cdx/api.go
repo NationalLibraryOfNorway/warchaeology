@@ -6,7 +6,7 @@ package cdx
 import (
 	"context"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 )
 

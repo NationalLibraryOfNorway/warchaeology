@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warctest"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warctest"
 )
 
 func TestSyncFailureRollsBackPublication(t *testing.T) {

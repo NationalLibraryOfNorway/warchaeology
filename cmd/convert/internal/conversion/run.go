@@ -20,14 +20,14 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/workerpool"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/workerpool"
 	"github.com/spf13/afero"
 )
 

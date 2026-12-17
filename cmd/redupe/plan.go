@@ -16,12 +16,12 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/version"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcdigest"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
 )
 
 const (

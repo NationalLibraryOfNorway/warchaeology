@@ -16,7 +16,7 @@ import (
 	"testing/iotest"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 )
 
 func TestArchiveSchemeIngestAndQueryKeys(t *testing.T) {

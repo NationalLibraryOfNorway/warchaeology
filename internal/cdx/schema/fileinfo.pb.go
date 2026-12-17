@@ -104,7 +104,7 @@ const file_fileinfo_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12?\n" +
 	"\rlast_modified\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\flastModified\x12\x12\n" +
-	"\x04size\x18\x04 \x01(\x03R\x04sizeBHZFgithub.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schemab\x06proto3"
+	"\x04size\x18\x04 \x01(\x03R\x04sizeBHZFgithub.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schemab\x06proto3"
 
 var (
 	file_fileinfo_proto_rawDescOnce sync.Once

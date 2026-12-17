@@ -10,9 +10,9 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"

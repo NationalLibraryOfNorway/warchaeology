@@ -15,13 +15,13 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	auditcmd "github.com/nationallibraryofnorway/warchaeology/v5/cmd/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/cmdtest"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/recover"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warctest"
+	auditcmd "github.com/nationallibraryofnorway/warchaeology/v7/cmd/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/cmdtest"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/recover"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warctest"
 	"github.com/spf13/viper"
 )
 

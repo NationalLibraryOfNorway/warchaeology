@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warctest"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warctest"
 )
 
 func TestExamineAfterSourcesGoOffline(t *testing.T) {

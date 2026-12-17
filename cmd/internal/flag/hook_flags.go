@@ -4,7 +4,7 @@
 package flag
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

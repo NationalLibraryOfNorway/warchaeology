@@ -4,9 +4,9 @@
 package convert
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/arc"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/nedlib"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert/arc"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert/nedlib"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert/warc"
 	"github.com/spf13/cobra"
 )
 

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/publication"
 )
 
 var linkFile = os.Link

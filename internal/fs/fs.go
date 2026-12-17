@@ -21,8 +21,8 @@ import (
 	"sync"
 
 	"github.com/klauspost/compress/gzip"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/ftpfs"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipfs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/ftpfs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipfs"
 	"github.com/spf13/afero"
 	"golang.org/x/net/idna"
 )

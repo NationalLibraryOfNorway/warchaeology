@@ -7,7 +7,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )

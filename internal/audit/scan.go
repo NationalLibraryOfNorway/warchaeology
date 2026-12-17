@@ -13,9 +13,9 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
 	"github.com/spf13/afero"
 )
 

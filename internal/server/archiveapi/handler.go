@@ -16,10 +16,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v5/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
 )
 
 type source struct{ *cdxstore.DB }

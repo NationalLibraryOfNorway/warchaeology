@@ -6,8 +6,8 @@ package main
 import (
 	"os"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd"
-	cmdversion "github.com/nationallibraryofnorway/warchaeology/v5/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd"
+	cmdversion "github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
 )
 
 var (

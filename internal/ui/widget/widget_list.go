@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/awesome-gocui/gocui"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/ui/model"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/ui/model"
 )
 
 type Entry[T any] struct {

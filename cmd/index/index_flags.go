@@ -7,7 +7,7 @@ import (
 	"fmt"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

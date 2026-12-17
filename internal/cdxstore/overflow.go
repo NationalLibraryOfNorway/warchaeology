@@ -10,7 +10,7 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
 )
 
 // InlineURLKeyLimit leaves room for the capture identity and staging suffixes.

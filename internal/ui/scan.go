@@ -10,7 +10,7 @@ import (
 
 	"github.com/awesome-gocui/gocui"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/ui/model"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/ui/model"
 )
 
 const recordBatchSize = 97

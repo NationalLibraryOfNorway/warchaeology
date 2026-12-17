@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/audit"
 )
 
 type Workspace struct {

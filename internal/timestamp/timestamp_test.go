@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
 )
 
 func TestUTCFormats(t *testing.T) {
