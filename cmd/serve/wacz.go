@@ -34,10 +34,14 @@ func (o *ServeOptions) completeDirect(cmd *cobra.Command, args []string) error {
 	}
 
 	o.waczPath = args[0]
+	return onlyDirectFlags(cmd, "wacz-index direct", allowed)
+}
+
+func onlyDirectFlags(cmd *cobra.Command, mode string, allowed map[string]bool) error {
 	var err error
 	cmd.LocalNonPersistentFlags().VisitAll(func(f *pflag.Flag) {
 		if err == nil && !allowed[f.Name] && flag.Explicit(cmd, f.Name) {
-			err = fmt.Errorf("%s is not valid with wacz-index direct", f.Name)
+			err = fmt.Errorf("%s is not valid with %s", f.Name, mode)
 		}
 	})
 	return err

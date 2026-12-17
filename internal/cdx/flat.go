@@ -77,7 +77,7 @@ func OpenFlat(path string) (*FlatIndex, error) {
 	if !info.Mode().IsRegular() {
 		return nil, errors.Join(fmt.Errorf("expected regular index file"), f.Close())
 	}
-	idx := &FlatIndex{file: f, path: path, info: info, gzip: hasGzipSuffix(path)}
+	idx := &FlatIndex{decoder: RowDecoder{recoverRequest: true}, file: f, path: path, info: info, gzip: hasGzipSuffix(path)}
 	// Only inspect the first row at startup, including for ordinary gzip.
 	err = ReadIndex(path, io.NewSectionReader(f, 0, info.Size()), func(r io.Reader) error {
 		line, err := readIndexLine(bufio.NewReader(r))
@@ -161,7 +161,8 @@ func rowKey(line []byte, d RowDecoder) string {
 	return string(key) + " "
 }
 
-func (f *FlatIndex) Scan(ctx context.Context, lo, hi string, emit func(*Capture) error) error {
+// Check verifies that the path still identifies the index opened at startup.
+func (f *FlatIndex) Check() error {
 	info, err := os.Stat(f.path)
 	if err != nil {
 		return err
@@ -169,14 +170,25 @@ func (f *FlatIndex) Scan(ctx context.Context, lo, hi string, emit func(*Capture)
 	if !os.SameFile(info, f.info) || info.Size() != f.info.Size() || !info.ModTime().Equal(f.info.ModTime()) {
 		return fmt.Errorf("index changed; restart the server")
 	}
-	pos := int64(0)
-	if !f.gzip {
-		pos, err = lowerBound(ctx, f.file, f.start, info.Size(), f.decoder, lo)
+	return nil
+}
+
+func (f *FlatIndex) Scan(ctx context.Context, lo, hi string, emit func(*Capture) error) error {
+	if err := f.Check(); err != nil {
+		return err
+	}
+	size := f.info.Size()
+	pos := f.start
+	if f.gzip {
+		pos = 0
+	} else if lo != "" {
+		var err error
+		pos, err = lowerBound(ctx, f.file, f.start, size, f.decoder, lo)
 		if err != nil {
 			return err
 		}
 	}
-	return ReadIndex(f.path, io.NewSectionReader(f.file, pos, info.Size()-pos), func(input io.Reader) error {
+	return ReadIndex(f.path, io.NewSectionReader(f.file, pos, size-pos), func(input io.Reader) error {
 		r := bufio.NewReader(input)
 		if f.gzip && f.start > 0 {
 			if _, err := readIndexLine(r); err != nil {

@@ -24,8 +24,8 @@ existing collections at startup and refuses incompatible databases.
 | `GET /collections` | Names and capabilities |
 | `PUT /collections/{name}` | Create an index-only collection; existing names are unchanged |
 | `GET /collections/{name}/cdx` | Interactive query |
-| `POST /collections/{name}/cdx` | Incremental CDXJ upsert |
-| `POST /collections/{name}/delete` | Delete the identities in CDXJ |
+| `POST /collections/{name}/cdx` | Incremental CDXJ, CDX11 or CDX14 upsert |
+| `POST /collections/{name}/delete` | Delete the identities in the submitted index rows |
 | `GET /collections/{name}/export` | Consistent, uncapped streaming CDXJ export |
 | `GET /collections/{name}/packages` | Stream package membership and preserved manifests as NDJSON |
 | `GET /collections/{name}/stats` | Persisted capture count and capabilities; no index scan |
@@ -43,15 +43,19 @@ Zipnum remains immutable and index-only.
 
 ## Upload contract
 
-Send CDXJ, one `key timestamp {JSON}` per line, using a regular or chunked request.
-`Content-Encoding: gzip` is supported. Convert legacy CDX11/CDX14 inputs to CDXJ
-before uploading. The server computes the stored key from `url`, `method` and
+Send CDXJ, CDX11 or CDX14 rows using a regular or chunked request. An optional
+CDX legend specifies the delimiter. Both upload and delete accept
+`Content-Encoding: gzip`. The server computes the stored key from `url`, `method` and
 `requestBody`, using the same construction for deletion and POST-aware queries.
+For CDX11 and CDX14 rows with a POST or PUT marker in the key, the server
+recovers the method and canonicalized body parameters and verifies that they
+reproduce the supplied key. If reconstruction fails, submit CDXJ with explicit
+request metadata.
 The canonicalization profile and its known reference differences are documented
 in [capture indexes](capture-indexes.md#compatibility-and-verification).
 
 Required fields are a 14-digit valid UTC timestamp, an absolute `url`, nonempty
-`filename`, and nonnegative signed 64-bit `offset` and `length`. Numeric fields
+`filename`, and nonnegative signed 64-bit `offset` and `length`. A dash denotes an unknown length. Numeric fields
 accept decimal strings or JSON integers. `status`, when present, is 0–999.
 Canonical URL keys over 60,000 bytes use overflow storage. Upload request and row size limits still apply.
 Extension objects, arrays, and numbers retain JSON numeric precision. Typed

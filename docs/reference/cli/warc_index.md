@@ -3,7 +3,7 @@ title: "warc index"
 ---
 ## warc index
 
-Index WARC captures
+Index archives or convert capture indexes
 
 ```
 warc index FILE/DIR... [flags]
@@ -30,7 +30,7 @@ warc index FILE/DIR... [flags]
       --id strings                       only process records with these record IDs; repeat the flag or use a comma-separated list
       --index-dir string                 Badger index database directory (default: warchaeology/warcdb in the user data directory)
       --index-file string                index export filename or - for stdout (default "-")
-      --index-format string              cdxj, cdxpb or badger (default "cdxj")
+      --index-format string              cdxj, cdx11, cdx14, cdxpb or badger (default "cdxj")
       --index-tmp-dir string             temporary sort directory
   -i, --input-file string                input filesystem source; default is the local OS filesystem
                                          Legal values:
@@ -51,7 +51,7 @@ warc index FILE/DIR... [flags]
                                              WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
                                              WARC_FILE_NAME contains the file name of the input file
       --post-append[=true|false]         include paired request method and body in capture keys
-      --pywb[=true|false]                resolve revisit payload locations for offline pywb CDXJ replay
+      --pywb[=true|false]                resolve revisit payload locations for offline pywb replay (CDXJ or CDX14)
   -t, --record-type strings              only process records with these record types; repeat the flag or use a comma-separated list.
                                          Legal values:
                                              warcinfo, request, response, metadata, revisit, resource, continuation and conversion
@@ -62,7 +62,7 @@ warc index FILE/DIR... [flags]
                                              200-300    - records with response codes between 200 (inclusive) and 300 (exclusive)
                                              500-    - response codes from 500 and above
                                              -400    - all response codes below 400
-      --sort[=true|false]                sort and deduplicate stdout CDXJ
+      --sort[=true|false]                sort and deduplicate text index output on stdout
       --source-file-list string          path to a file listing input paths, one per line
       --strict[=true|false]              fail on the first validation error
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz,.wacz])

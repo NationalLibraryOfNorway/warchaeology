@@ -4,7 +4,7 @@ title: Capture indexing, serving and zipnum
 
 `warc index` creates CDX indexes for URL/time lookup in web archive collections.
 It reads WARC, WARC.gz and WACZ files, directories, and supported archive mounts.
-Export CDXJ files or populate a Badger index database for serving. To manage
+Export CDXJ, CDX11 or CDX14 files, or populate a Badger index database for serving. To manage
 collections through CDXJ uploads, see [writable index collections](writable-captures.md).
 
 ## Export captures
@@ -50,6 +50,52 @@ error. Configure pywb's archive paths separately when using exported indexes.
 separators. The schema is in `internal/cdx/proto/cdx.proto` and includes original
 URI, canonical key, source, filename, offset, stored length and request metadata.
 Use a length-delimited protobuf decoder, such as Go's `protodelim.UnmarshalFrom`.
+
+### Convert and serve standalone capture indexes
+
+Pass a CDXJ or legacy index as an explicit input. The reader recognizes CDXJ
+rows in files named `.cdx` as well as `.cdxj`, including gzip variants.
+Directory scans keep their archive suffix defaults. Named text exports are
+sorted by serialized row and identical rows are removed.
+
+```sh
+warc index --index-format cdx11 --index-file index.cdx index.cdxj
+warc index --index-format cdx14 --index-file index.cdx.gz capture.warc.gz
+warc index --index-file converted.cdxj index.cdx.gz
+warc index --index-format badger --index-dir ./catalogue index.cdx.gz
+
+warc serve index.cdxj.gz
+warc serve --warc-root /srv/warcs index.cdx
+```
+
+CDX11 exports begin with the legend ` CDX N b a m s k r M S V g`. CDX14
+exports are headerless and append original length, offset, and filename in
+that order. The reader accepts headerless rows and the delimiter declared by a
+supported legend. A dash denotes a missing value, including an unknown stored
+length. Conversion retains the stored key, timestamp, redirect and robot flags.
+Use `--pywb --index-format cdx14` when indexing WARCs to resolve donor locations.
+CDX11 drops donor locations. Both legacy formats drop CDXJ extensions such as
+request method and body; the previously computed POST key survives file conversion.
+A legacy row cannot represent spaces inside a field. See the
+[Library of Congress CDX description](https://www.loc.gov/preservation/digital/formats/fdd/fdd000590.shtml).
+
+Direct serving expects one immutable local file sorted by key and timestamp.
+Plain files use binary search. Ordinary gzip, including concatenated members,
+is read from the beginning for each query. No database or sidecar is created.
+After the index is replaced or removed, `/ready` returns HTTP 503 until restart. Query `/cdx` by URL, or use `urlkey=` for
+the producer's exact spelling. Set `output=cdx11` or `output=cdx14` for
+fixed-column results. These responses contain data rows only.
+
+With `--warc-root`, the server scans the index once at startup and keeps a
+lookup table of distinct capture and donor filenames in memory. Servers using
+the same index and archive files can resolve the same range URLs across restarts.
+Point pywb at `/archives/cdx` and `/archives/`. Capture
+and donor filenames must refer to WARC files beneath that root. The archive
+query returns virtual filenames for HTTP GET, HEAD, and byte ranges of the
+stored WARC bytes. Importing into Badger uses the writable collection identity
+rules and creates an index-only catalogue. Each input is published after it closes
+and its close hook succeeds. Local imports apply `--long-url-keys` to wide rows
+independently of the HTTP upload line limit.
 
 ### Build a pywb index from WARCs
 

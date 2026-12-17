@@ -3,7 +3,7 @@ title: "warc serve"
 ---
 ## warc serve
 
-Serve a Badger index, zipnum cluster, or WACZ
+Serve a Badger index, zipnum cluster, WACZ, or standalone CDX index
 
 ```
 warc serve [FILE/DIR...] [flags]
@@ -69,16 +69,17 @@ warc serve [FILE/DIR...] [flags]
                                                     500-    - response codes from 500 and above
                                                     -400    - all response codes below 400
       --skip-overflow-scans[=true|false]        use only inline Badger rows for prefix, host and domain CDX queries
-      --sort[=true|false]                       sort and deduplicate stdout CDXJ
+      --sort[=true|false]                       sort and deduplicate text index output on stdout
       --source-file-list string                 path to a file listing input paths, one per line
       --strict[=true|false]                     fail on the first validation error
       --suffixes strings                        only process files with these suffixes (default [.warc,.warc.gz,.wacz])
   -s, --symlinks[=true|false]                   follow symbolic links while walking
       --tmp-dir string                          directory used for temporary files (default "/tmp")
-      --upload-max-bytes int                    maximum decoded CDXJ request bytes (default 134217728)
-      --upload-max-line int                     maximum CDXJ line bytes (default 1048576)
+      --upload-max-bytes int                    maximum decoded CDX upload bytes (default 134217728)
+      --upload-max-line int                     maximum bytes per uploaded index row (default 1048576)
       --upload-timeout duration                 maximum upload duration (default 5m0s)
       --wacz-index string                       WACZ indexing: auto imports embedded indexes; warc scans contained WARCs; direct serves one embedded index read-only (default "auto")
+      --warc-root string                        serve referenced WARC files beneath this directory with a standalone capture index
       --warcserver-prefix-max-records int       warcserver prefix result limit (default 1000)
       --zipnum-dir string                       immutable published zipnum cluster
 ```

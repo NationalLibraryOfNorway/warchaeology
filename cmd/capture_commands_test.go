@@ -1852,3 +1852,14 @@ func TestLegacyRequestConversion(t *testing.T) {
 		})
 	}
 }
+
+func TestServeRejectsUnusedZipnumDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "catalogue")
+	err := executeCaptureCommand(t, "serve", "--index-dir", dir, "--zipnum-dir", t.TempDir(), "--address", "invalid-address")
+	if err == nil || !strings.Contains(err.Error(), "zipnum-dir") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("catalogue stat: %v", err)
+	}
+}
