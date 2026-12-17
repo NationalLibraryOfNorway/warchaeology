@@ -15,6 +15,7 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/cat"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/console"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert"
+	convertwarc "github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/dedup"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/index"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
@@ -37,11 +38,17 @@ func NewWarcCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "warc",
 		Short: "A tool for handling warc files",
-		Long:  ``,
+		Long: `Validate records with validate, or inspect revisit resolution across a collection with audit.
+Use convert warc to rewrite with different output settings and repair to correct individual records.
+Redupe builds independently replayable periods. Preview with redupe --audit and retain work with --index-dir.`,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			err := loadConfig(cmd.Flags())
 			if err != nil {
 				return err
+			}
+			// Cobra checks explicit flags. Check effective values from config and environment too.
+			if cmd.Flags().Lookup(flag.StrictValidation) != nil && viper.GetBool(flag.StrictValidation) && viper.GetBool(flag.LenientValidation) {
+				return fmt.Errorf("--strict and --lenient are mutually exclusive")
 			}
 			endpoints := viper.GetStringSlice("ftp-endpoints")
 			if input := viper.GetString("input-file"); strings.HasPrefix(strings.ToLower(input), "ftp://") {
@@ -73,7 +80,7 @@ func NewWarcCommand() *cobra.Command {
 	cmd.AddCommand(validate.NewCmdValidate()) // validate
 	cmd.AddCommand(console.NewCmdConsole())   // console
 	cmd.AddCommand(convert.NewCmdConvert())   // convert
-	cmd.AddCommand(redupe.NewCmdRedupe(), redupe.NewCmdAudit())
+	cmd.AddCommand(redupe.NewCmdRedupe(), redupe.NewCmdAudit(), convertwarc.NewCmdRepair())
 	cmd.AddCommand(dedup.NewCmdDedup())     // dedup
 	cmd.AddCommand(version.NewCmdVersion()) // version
 

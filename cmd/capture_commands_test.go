@@ -1165,22 +1165,26 @@ func TestIndexRejectsAmbiguousTarBeforePublication(t *testing.T) {
 }
 
 func TestRepairedConversionResumes(t *testing.T) {
-	out := t.TempDir()
-	args := []string{"convert", "warc", "--repair", "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc"}
-	if err := executeCaptureCommand(t, args...); err == nil {
-		t.Fatal("expected repair diagnostics")
-	}
-	path := filepath.Join(out, "convert.warc")
-	before, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "4 errors") {
-		t.Fatalf("cached diagnostics: %v", err)
-	}
-	after, err := os.Stat(path)
-	if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
-		t.Fatalf("output changed on retry: %v", err)
+	for _, command := range []string{"repair", "convert warc -R"} {
+		t.Run(command, func(t *testing.T) {
+			out := t.TempDir()
+			args := append(strings.Fields(command), "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc")
+			if err := executeCaptureCommand(t, args...); err == nil {
+				t.Fatal("expected repair diagnostics")
+			}
+			path := filepath.Join(out, "convert.warc")
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "4 errors") {
+				t.Fatalf("cached diagnostics: %v", err)
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+				t.Fatalf("output changed on retry: %v", err)
+			}
+		})
 	}
 }
 
@@ -1360,8 +1364,8 @@ func TestForcedCommandsReachLastMember(t *testing.T) {
 			t.Fatal("gap was not reported")
 		}
 		if command == "convert" {
-			if _, err := os.Stat(filepath.Join(out, "input.warc")); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("unexpected publication after validation finding: %v", err)
+			if data, err := os.ReadFile(filepath.Join(out, "input.warc")); err != nil || !bytes.Contains(data, []byte("https://example.org/3")) {
+				t.Fatalf("missing recovered output: %v", err)
 			}
 		}
 		files := openCommandCheckpoints(t, command, idx)

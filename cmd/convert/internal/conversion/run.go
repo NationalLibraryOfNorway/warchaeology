@@ -70,7 +70,7 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 	pending := make(map[string]completedInput)
 	var mu sync.Mutex
 	var processingErr, walkErr error
-	var failedInput bool
+	var dropped, salvaged, skippedBytes, failedFiles int64
 	stats := stat.NewStats()
 	walkErr = o.Walker.WalkInputs(ctx, paths, o.Continue, func(fs afero.Fs, path string) error {
 		return pool.Submit(func() {
@@ -82,13 +82,24 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				failedInput = true
 				if result == nil {
 					result = stat.NewResult(path)
 				}
 				result.AddError(err)
 			}
+			if err != nil || !o.publishable(result) {
+				failedFiles++
+			}
 			for _, issue := range result.Errors() {
+				if finding, ok := issue.(*recoveryFinding); ok {
+					skippedBytes += finding.skipped
+					switch finding.action {
+					case Drop:
+						dropped++
+					case Salvage:
+						salvaged++
+					}
+				}
 				slog.Error("Conversion error", "path", path, "error", issue)
 				if processingErr == nil || diskspace.Exhausted(issue) {
 					processingErr = fmt.Errorf("%s: %w", path, issue)
@@ -114,16 +125,19 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 		cancel()
 	}
 	pool.CloseWait()
-	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors)
+	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors, "dropped", dropped, "salvaged", salvaged, "skippedBytes", skippedBytes, "failedFiles", failedFiles)
 	if stats.Errors > 0 && processingErr == nil {
 		processingErr = fmt.Errorf("conversion completed with %d errors", stats.Errors)
 	}
 	// Repair can publish corrected records while reporting input validation findings.
 	// A failed input can leave partial records in any shared writer.
-	canPublish := walkErr == nil && ctx.Err() == nil && !failedInput &&
-		(processingErr == nil || o.Repair && !diskspace.Exhausted(processingErr))
+	canPublish := walkErr == nil && ctx.Err() == nil && failedFiles == 0 &&
+		!diskspace.Exhausted(processingErr)
 	if err := errors.Join(walkErr, ctx.Err(), finishOutput(canPublish)); err != nil || !canPublish {
 		return errors.Join(err, processingErr)
+	}
+	if dropped+salvaged+skippedBytes > 0 {
+		return processingErr
 	}
 	for key, input := range pending {
 		if err := o.Index.SaveVersionedFileStats(key, input.result, input.version); err != nil {
@@ -247,7 +261,7 @@ func (o RunOptions) process(ctx context.Context, fs afero.Fs, path string, handl
 	}
 	result, date, err := o.convertFile(ctx, fs, path, handle, sourceVersion)
 	completed := completedInput{result: result}
-	if key == "" || err != nil || result == nil || result.ErrorCount() > 0 && !o.Repair {
+	if key == "" || err != nil || result == nil || !o.publishable(result) || hasRecovery(result) {
 		return completed, err
 	}
 	version, err := json.Marshal(checkpointVersion{ReadProfile: o.ReadProfile, Source: sourceVersion, Output: o.Writer.OutDir, FirstDate: date})
@@ -302,7 +316,7 @@ func (o RunOptions) convertFile(ctx context.Context, fs afero.Fs, path string, h
 	})
 	if finish != nil {
 		err = errors.Join(err, ctx.Err())
-		err = errors.Join(err, finish(err == nil && result != nil && (result.ErrorCount() == 0 || o.Repair)))
+		err = errors.Join(err, finish(err == nil && result != nil && o.publishable(result)))
 	}
 	return result, firstDate, err
 }

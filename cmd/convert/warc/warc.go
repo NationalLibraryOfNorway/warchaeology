@@ -24,6 +24,7 @@ import (
 )
 
 type ConvertWarcOptions struct {
+	tail               conversion.TailPolicy
 	Paths              []string
 	Concurrency        int
 	MinWARCDiskFree    bytesize.Size
@@ -85,6 +86,7 @@ func NewConvertWarcFlags() ConvertWarcFlags {
 }
 
 func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
+	conversion.AddTailFlag(cmd)
 	f.FileWalkerFlags.AddFlags(cmd, flag.WithDefaultSuffixes([]string{".warc", ".warc.gz"}))
 	f.IndexFlags.AddFlags(cmd)
 	f.WarcRecordOptionFlags.AddFlags(cmd)
@@ -101,6 +103,10 @@ func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err error) {
+	tail, err := conversion.TailFromFlags()
+	if err != nil {
+		return nil, err
+	}
 	diskFree, err := f.UtilFlags.MinFreeDisk()
 	if err != nil {
 		return nil, err
@@ -123,6 +129,7 @@ func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err err
 
 	o := &ConvertWarcOptions{
 		Repair:             f.RepairFlags.Repair(),
+		tail:               tail,
 		Concurrency:        f.ConcurrencyFlags.Concurrency(),
 		MinWARCDiskFree:    diskFree,
 		Paths:              fileList,
@@ -148,6 +155,10 @@ func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err err
 	o.readProfile = fmt.Sprintf("%s;force=%t;repair=%t;offset=%d;nth=%d;limit=%d",
 		f.WarcRecordOptionFlags.ReadProfile(), o.Force, o.Repair, o.Offset, o.RecordNum, o.RecordCount)
 	o.WarcRecordOptions = append(f.RepairFlags.ToWarcRecordOptions(), f.WarcRecordOptionFlags.FullReadOptions()...)
+	o.readProfile += ";tail=" + string(tail)
+	if tail == conversion.Salvage {
+		o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithPartialRecords())
+	}
 	o.builderOptions = []gowarc.WarcRecordOption{
 		gowarc.WithVersion(o.WarcWriterConfig.WarcVersion),
 		gowarc.WithBufferTmpDir(f.WarcRecordOptionFlags.TempDir()),
@@ -265,14 +276,8 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 
 	result = stat.NewResult(path)
 
-	warn := warc.LogRecovery(path)
-	raw := warc.Records(ctx, warcFileReader, func(finding error) {
-		if _, ok := errors.AsType[*gowarc.RawBlockFallbackError](finding); ok && !o.Repair {
-			warn(finding)
-			return
-		}
-		result.AddError(finding)
-	})
+	recovery := conversion.Recovery{Format: "WARC", Policy: o.tail, Builder: o.builderOptions, Repair: o.Repair}
+	raw := recovery.Records(ctx, warcFileReader.Records(), path, result)
 	records := warc.Compose(raw, nil, o.RecordNum, o.RecordCount)
 	for record, err := range records {
 		if ctx.Err() != nil {
@@ -292,7 +297,7 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 				return result, errors.Join(warc.ErrorFrom(record, err), record.Close())
 			}
 		}
-		err = o.handleRecord(writer, record, result)
+		err = o.handleRecord(writer, record, result, recovery.Salvaged)
 		if err != nil {
 			return result, warc.ErrorFrom(record, err)
 		}
@@ -300,14 +305,13 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 	return result, nil
 }
 
-func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
+func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, record gowarc.Record, result stat.Result, salvaged bool) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
 	warc.ReportValidation(record, result.AddError)
-
 	warcRecord := record.WarcRecord
 	raw := warc.RawFallback(record.Validation) || warc.UnparsedHTTP(warcRecord)
-	if raw && warcRecord.Version() == o.WarcWriterConfig.WarcVersion {
+	if salvaged || raw && warcRecord.Version() == o.WarcWriterConfig.WarcVersion {
 		return conversion.WriteRecord(warcFileWriter, warcRecord, result)
 	}
 	ioReader, err := warcRecord.Block().RawBytes()

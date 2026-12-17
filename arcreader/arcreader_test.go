@@ -4,6 +4,7 @@
 package arcreader
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/klauspost/compress/gzip"
 	"github.com/nationallibraryofnorway/gowarc/v6"
@@ -189,4 +191,24 @@ func TestArcReaderRejectsTrailingBytes(t *testing.T) {
 			t.Fatal("trailing bytes were accepted as clean EOF")
 		})
 	}
+}
+
+func TestARCPhysicalReadFailure(t *testing.T) {
+	for _, data := range []string{"dns:example.org 192.0.2.1 20260101000001 text/dns 6\nabc", "\x1f\x8b\x08"} {
+		u := &unmarshaler{version: 1, retain: true}
+		input := io.MultiReader(strings.NewReader(data), iotest.ErrReader(io.ErrUnexpectedEOF))
+		rec, _, _, err := u.Unmarshal(bufio.NewReader(input))
+		if _, ok := errors.AsType[*gowarc.IncompleteRecordError](err); ok || !errors.Is(err, io.ErrUnexpectedEOF) || rec != nil {
+			t.Fatalf("unexpected recovery after I/O failure: %v, %v", rec, err)
+		}
+	}
+}
+
+func TestARCPlainFinalDelimiterOptional(t *testing.T) {
+	u := &unmarshaler{version: 1}
+	rec, _, _, err := u.Unmarshal(bufio.NewReader(strings.NewReader("dns:example.org 192.0.2.1 20260101000001 text/dns 3\nabc")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	testcheck.Close(t, rec)
 }

@@ -27,6 +27,9 @@ import (
 )
 
 type ConvertArcOptions struct {
+	tail               conversion.TailPolicy
+	readProfile        string
+	builderOptions     []gowarc.WarcRecordOption
 	Paths              []string
 	Concurrency        int
 	MinWARCDiskFree    bytesize.Size
@@ -79,6 +82,7 @@ func NewConvertArcFlags() ConvertArcFlags {
 }
 
 func (f ConvertArcFlags) AddFlags(cmd *cobra.Command) {
+	conversion.AddTailFlag(cmd)
 	f.FileWalkerFlags.AddFlags(cmd, flag.WithDefaultSuffixes([]string{".arc", ".arc.gz"}))
 	f.OutputHookFlags.AddFlags(cmd)
 	f.InputHookFlags.AddFlags(cmd)
@@ -91,6 +95,10 @@ func (f ConvertArcFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (f ConvertArcFlags) ToConvertArcOptions() (_ *ConvertArcOptions, err error) {
+	tail, err := conversion.TailFromFlags()
+	if err != nil {
+		return nil, err
+	}
 	diskFree, err := f.UtilFlags.MinFreeDisk()
 	if err != nil {
 		return nil, err
@@ -113,7 +121,8 @@ func (f ConvertArcFlags) ToConvertArcOptions() (_ *ConvertArcOptions, err error)
 	}
 
 	o := &ConvertArcOptions{
-		WarcRecordOptions:  f.WarcRecordOptionFlags.ToWarcRecordOptions(),
+		WarcRecordOptions:  f.WarcRecordOptionFlags.FullReadOptions(),
+		tail:               tail,
 		Concurrency:        f.ConcurrencyFlags.Concurrency(),
 		OpenInputFileHook:  openInputFileHook,
 		CloseInputFileHook: closeInputFileHook,
@@ -150,6 +159,8 @@ func (f ConvertArcFlags) ToConvertArcOptions() (_ *ConvertArcOptions, err error)
 		warcWriterConfig.FileWriterOptions = append(warcWriterConfig.FileWriterOptions, gowarc.WithWarcInfoFunc(warcInfoFunc))
 	}
 
+	o.readProfile = f.WarcRecordOptionFlags.ReadProfile() + ";arc;tail=" + string(tail)
+	o.builderOptions = []gowarc.WarcRecordOption{gowarc.WithVersion(warcWriterConfig.WarcVersion), gowarc.WithBufferTmpDir(f.WarcRecordOptionFlags.TempDir())}
 	o.WarcRecordOptions = append(o.WarcRecordOptions,
 		gowarc.WithVersion(warcWriterConfig.WarcVersion),
 		gowarc.WithAddMissingDigest(true),
@@ -219,6 +230,7 @@ func (o *ConvertArcOptions) Validate() error {
 // The caller must close the options after Run returns.
 func (o *ConvertArcOptions) Run() error {
 	runner := conversion.RunOptions{
+		ReadProfile: o.readProfile,
 		Walker:      o.FileWalker,
 		Index:       o.FileIndex,
 		Writer:      o.WarcWriterConfig,
@@ -242,7 +254,11 @@ func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileNam
 
 	var writer warcwriterconfig.Writer
 
-	records := warc.Compose(arcFileReader.Records(), nil, 0, 0)
+	if o.tail == conversion.Salvage {
+		arcFileReader.RetainPartialRecords()
+	}
+	recovery := conversion.Recovery{Format: "ARC", Policy: o.tail, Builder: o.builderOptions}
+	records := recovery.Records(ctx, arcFileReader.Records(), fileName, result)
 	for record, err := range records {
 		if ctx.Err() != nil {
 			return result, errors.Join(err, ctx.Err(), record.Close())
@@ -272,11 +288,7 @@ func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileNam
 func (o *ConvertArcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
-	if len(record.Validation) > 0 {
-		for _, err := range record.Validation {
-			result.AddError(warc.ErrorFrom(record, err))
-		}
-	}
+	warc.ReportValidation(record, result.AddError)
 
 	return conversion.WriteRecord(warcFileWriter, record.WarcRecord, result)
 }

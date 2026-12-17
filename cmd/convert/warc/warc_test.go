@@ -21,6 +21,7 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 )
@@ -246,7 +247,7 @@ func TestFailedBuilderCopyAndRetry(t *testing.T) {
 		data := io.MultiReader(strings.NewReader(strings.Repeat("x", 4096)), iotest.ErrReader(syscall.ENOSPC))
 		rec.WarcRecord = recordWithBlock{rec.WarcRecord, readFailureBlock{rec.WarcRecord.Block(), data}}
 		attempted = stat.NewResult(path)
-		return attempted, opts.handleRecord(w, rec, attempted)
+		return attempted, opts.handleRecord(w, rec, attempted, false)
 	})
 	if !errors.Is(err, syscall.ENOSPC) || attempted == nil || attempted.Records() != 0 {
 		t.Fatalf("result=%v error=%v", attempted, err)
