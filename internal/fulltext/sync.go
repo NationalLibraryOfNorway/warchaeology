@@ -17,6 +17,7 @@ import (
 	"uuid"
 
 	"github.com/blevesearch/bleve/v2"
+	"github.com/blevesearch/bleve/v2/search"
 	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
@@ -48,6 +49,13 @@ func (s *Synchronizer) Status() Status { s.mu.Lock(); defer s.mu.Unlock(); retur
 func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
+	if force {
+		// Clear the completed revision before staging so a restart retries a failed rebuild.
+		if err := s.Index.index.DeleteInternal([]byte("revision")); err != nil {
+			return err
+		}
+		s.pending = nil
+	}
 	revision, err := s.DB.TextRevision(ctx)
 	if err != nil {
 		return err
@@ -58,10 +66,10 @@ func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 	if err != nil {
 		return err
 	}
-	if force || revision != s.retryRevision {
+	if revision != s.retryRevision {
 		s.pending = nil
 	}
-	if s.pending == nil && !force && string(previous) == revision {
+	if s.pending == nil && string(previous) == revision {
 		return nil
 	}
 	s.mu.Lock()
@@ -286,33 +294,60 @@ func (s *Synchronizer) removeOldDocuments(ctx context.Context, run string) error
 	}
 }
 
+// hitIdentity contains the stored fields used to match a search hit to its catalogue entry.
+type hitIdentity struct {
+	uri, key, ref, generation, packageID string
+}
+
+// identityOf decodes Bleve's stored fields. Older hits may omit the capture key,
+// but a non-string identity field cannot safely identify a catalogue entry.
+func identityOf(hit *search.DocumentMatch) (hitIdentity, bool) {
+	valid := true
+	field := func(name string) string {
+		value, present := hit.Fields[name]
+		s, ok := value.(string)
+		if present && !ok {
+			valid = false
+		}
+		return s
+	}
+	id := hitIdentity{
+		uri:        field("captureURI"),
+		key:        field("captureKey"),
+		ref:        field("ref"),
+		generation: field("generation"),
+		packageID:  field(packageField),
+	}
+	return id, valid
+}
+
 // Visible suppresses obsolete hits while a replacement or deletion is pending.
-func (s *Synchronizer) Visible(ctx context.Context, fields map[string]any) bool {
-	uri, _ := fields["captureURI"].(string)
-	ref, _ := fields["ref"].(string)
-	generation, _ := fields["generation"].(string)
-	if uri == "" && strings.HasPrefix(ref, "page:") {
-		id, _ := fields[packageField].(string)
+func (s *Synchronizer) Visible(ctx context.Context, hit *search.DocumentMatch) bool {
+	id, ok := identityOf(hit)
+	if !ok {
+		return false
+	}
+	if id.uri == "" && strings.HasPrefix(id.ref, "page:") {
 		found := false
 		err := s.DB.ListPackages(ctx, func(p cdxstore.PackageInfo) error {
-			if p.SourceFingerprint != "" && idFor(p.Locator) == id && p.Fingerprint == generation {
+			if p.SourceFingerprint != "" && idFor(p.Locator) == id.packageID && p.Fingerprint == id.generation {
 				found = true
 			}
 			return nil
 		})
 		return err == nil && found
 	}
-	if uri == "" || ref == "" {
+	if id.uri == "" || id.ref == "" {
 		return false
 	}
-	key, _ := fields["captureKey"].(string)
+	key := id.key
 	if key == "" {
-		key = cdx.CanonicalKey(uri)
+		key = cdx.CanonicalKey(id.uri)
 	}
 	key += " "
 	found := false
 	err := s.DB.Scan(ctx, key, key+"\xff", func(c *cdx.Capture) error {
-		if c.GetRef() == ref && c.GetGeneration() == generation {
+		if c.GetRef() == id.ref && c.GetGeneration() == id.generation {
 			found = true
 		}
 		return nil

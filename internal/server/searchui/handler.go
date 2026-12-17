@@ -100,7 +100,7 @@ func New(index *fulltext.Index, syncer *fulltext.Synchronizer, playbackURLBase s
 		if syncer != nil {
 			visible := result.Hits[:0]
 			for _, hit := range result.Hits {
-				if syncer.Visible(r.Context(), hit.Fields) {
+				if syncer.Visible(r.Context(), hit) {
 					visible = append(visible, hit)
 				}
 			}

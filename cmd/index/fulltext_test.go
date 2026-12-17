@@ -58,7 +58,7 @@ func TestNestedInlineTextBackfillOnCachedPackage(t *testing.T) {
 		t.Fatalf("title missing: %+v", hit.Fields)
 	}
 	syncer := fulltext.Synchronizer{DB: db, Index: idx}
-	if !syncer.Visible(t.Context(), hit.Fields) {
+	if !syncer.Visible(t.Context(), hit) {
 		raw, err := json.Marshal(hit.Fields)
 		if err != nil {
 			t.Fatal(err)
