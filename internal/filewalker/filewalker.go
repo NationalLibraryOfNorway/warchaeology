@@ -165,10 +165,10 @@ func (fw *FileWalker) Walk(ctx context.Context, path string, walkFn func(fs afer
 	if fw.SourceRoot != "" {
 		roots = []string{fw.SourceRoot}
 	}
-	return fw.walkDir(ctx, fw.Fs, path, path, false, roots, walkFn)
+	return fw.walkDir(ctx, fw.Fs, path, path, false, roots, make(map[string]bool), walkFn)
 }
 
-func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root string, dirName string, mounted bool, roots []string, walkFn func(fs afero.Fs, path string, err error) error) error {
+func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root string, dirName string, mounted bool, roots []string, activeLinks map[string]bool, walkFn func(fs afero.Fs, path string, err error) error) error {
 	walkImpl := func(walkFn filepath.WalkFunc) error {
 		// Use the custom walk with path.Join (forward slashes) for virtual
 		// filesystems (zip, tar, ftp) where entry names use forward slashes.
@@ -196,22 +196,14 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 		logicalPath := fmt.Sprintf("%q:%q", location.Roots, location.Path)
 
 		if info.IsDir() {
-			// skip already processed directories
+			// Visit explicit roots and all archive members even without --recursive.
+			if root != path && !fw.Recursive && !mounted && currentFs.Name() != "zipfs" && currentFs.Name() != "tarfs" {
+				return filepath.SkipDir
+			}
 			if fw.processedPaths.Contains(logicalPath) {
 				return filepath.SkipDir
-			} else {
-				fw.processedPaths.Add(logicalPath)
 			}
-			// always process the path that is equal to the root directory
-			if root == path {
-				return nil
-			}
-			// skip directories when recursive option is not set
-			// An archive is one input: visit all of its members. Recursive only
-			// controls directory traversal outside mounted archives.
-			if !fw.Recursive && !mounted && currentFs.Name() != "zipfs" && currentFs.Name() != "tarfs" {
-				return filepath.SkipDir
-			}
+			fw.processedPaths.Add(logicalPath)
 			return nil
 		}
 
@@ -234,16 +226,24 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 			}
 			linkReader, ok := currentFs.(afero.LinkReader)
 			if !ok {
-				return afero.ErrNoReadlink
+				return walkFn(currentFs, path, afero.ErrNoReadlink)
 			}
+			if activeLinks[logicalPath] {
+				return walkFn(currentFs, path, errors.New("symbolic link cycle"))
+			}
+			activeLinks[logicalPath] = true
+			defer delete(activeLinks, logicalPath)
 			linkPath, err := linkReader.ReadlinkIfPossible(path)
 			if err != nil {
-				return err
+				return walkFn(currentFs, path, err)
 			}
 			if !filepath.IsAbs(linkPath) {
 				linkPath = filepath.Join(filepath.Dir(path), linkPath)
 			}
-			return fw.walkDir(ctx, currentFs, root, linkPath, mounted, roots, walkFn)
+			if root == path {
+				return fw.walkDir(ctx, currentFs, linkPath, linkPath, mounted, roots, activeLinks, walkFn)
+			}
+			return fw.walkDir(ctx, currentFs, root, linkPath, mounted, roots, activeLinks, walkFn)
 		}
 
 		if fw.ArchiveHandler != nil {
@@ -274,7 +274,7 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 					}()
 				}
 			}
-			return fw.walkDir(ctx, mountedFs, "/", "/", true, append(location.Roots, location.Path), walkFn)
+			return fw.walkDir(ctx, mountedFs, "/", "/", true, append(location.Roots, location.Path), activeLinks, walkFn)
 		}
 
 		// filter files by suffix

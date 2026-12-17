@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -57,6 +58,7 @@ func TestFilewalker_Walk(t *testing.T) {
 		{"no suffix", []string{testDir}, nil, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc")}},
 		{"one suffix", []string{testDir}, []string{".aa"}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa")}},
 		{"two suffixes", []string{testDir}, []string{".aa", ".bb"}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb")}},
+		{"explicit child after parent", []string{testDir, filepath.Join(testDir, "subdir1")}, []string{".aa"}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "subdir1", "f5.aa")}},
 		{"follow symlinks", []string{testDir}, nil, false, true, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc")}},
 		{"two dirs", []string{testDir, testDir2}, []string{}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc"), filepath.Join(testDir2, "f6.aa")}},
 		{"two dirs with symlinks", []string{testDir, testDir2}, nil, false, true, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc"), filepath.Join(testDir2, "f6.aa")}},
@@ -190,5 +192,32 @@ func TestDiskQuotaStopsQueuedInputs(t *testing.T) {
 				t.Fatalf("worker errors: %v", err)
 			}
 		})
+	}
+}
+
+func TestWalkReportsSymlinkCycleAndContinues(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.warc")
+	b := filepath.Join(dir, "b.warc")
+	good := filepath.Join(dir, "good.warc")
+	if err := os.Symlink(filepath.Base(b), a); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(filepath.Base(a), b); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(good, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	w := filewalker.New(filewalker.WithFs(afero.NewOsFs()), filewalker.WithFollowSymlinks(true))
+	var visited []string
+	err := w.WalkInputs(ctx, []string{a, good}, true, func(_ afero.Fs, path string) error {
+		visited = append(visited, path)
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link cycle") || !reflect.DeepEqual(visited, []string{good}) {
+		t.Fatalf("visited %v, error %v", visited, err)
 	}
 }

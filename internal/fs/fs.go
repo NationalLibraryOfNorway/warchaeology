@@ -156,8 +156,7 @@ func ResolveFilesystem(fs afero.Fs, name string, options ...func(*fsOptions)) (_
 func parseFTPURL(name string) (*url.URL, error) {
 	u, err := url.Parse(name)
 	if err != nil {
-		var escape url.EscapeError
-		if errors.As(err, &escape) {
+		if _, ok := errors.AsType[url.EscapeError](err); ok {
 			return nil, errors.New("invalid URL escape in FTP endpoint")
 		}
 		return nil, errors.New("failed to parse FTP URL")
