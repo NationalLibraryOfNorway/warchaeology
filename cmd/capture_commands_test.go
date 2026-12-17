@@ -24,6 +24,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/nationallibraryofnorway/gowarc/v6"
@@ -1753,6 +1754,137 @@ func TestSkippedLongKeyStopsAtSelectedRecord(t *testing.T) {
 	}
 }
 
+func TestRedupeByteSizeFlags(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.warc")
+	if err := os.WriteFile(src, resourceBytes(1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(root, "work")
+	out := filepath.Join(root, "out")
+	args := []string{"redupe", "--index-dir", work, "--output-dir", out, src}
+	for _, flag := range []string{"--file-size", "--min-size-gain"} {
+		for _, audit := range []string{"--audit=true", "--audit=false"} {
+			err := executeCaptureCommand(t, append(args, audit, flag, "oops")...)
+			if err == nil || !strings.Contains(err.Error(), flag) || !strings.Contains(err.Error(), "oops") {
+				t.Fatalf("%s %s: %v", audit, flag, err)
+			}
+			for _, dir := range []string{work, out} {
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("unexpected directory %s: %v", dir, err)
+				}
+			}
+		}
+	}
+
+	if err := executeCaptureCommand(t, append(args, "--file-size", "1 GB")...); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, append(args, "--file-size", "2GB")...); err == nil || !strings.Contains(err.Error(), "effective configuration changed") {
+		t.Fatalf("changed file size: %v", err)
+	}
+	report := filepath.Join(root, "report.json")
+	if err := executeCaptureCommand(t, append(args, "--file-size", "1024MB", "--report", report)...); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actual struct {
+		Configuration struct {
+			FileSize int64 `json:"file_size"`
+		} `json:"configuration"`
+	}
+	if err := json.Unmarshal(data, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if actual.Configuration.FileSize != 1<<30 {
+		t.Fatalf("unexpected report: %s", data)
+	}
+}
+
+func TestRedupePreviewLeavesOnlyReport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input.warc")
+	if err := os.WriteFile(path, resourceBytes(1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, out := t.TempDir(), t.TempDir()
+	for _, verify := range []string{"--verify-payloads=false", "--verify-payloads=true"} {
+		if err := executeCaptureCommand(t, "redupe", "--index-dir", work, "--output-dir", out, "--audit", verify, path); err != nil {
+			t.Fatal(err)
+		}
+		if files, err := filepath.Glob(filepath.Join(work, "inventory-*")); err != nil || len(files) != 0 {
+			t.Fatalf("preview left scratch: %v, %v", files, err)
+		}
+		if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+			t.Fatalf("preview published output: %v, %v", files, err)
+		}
+	}
+	if err := executeCaptureCommand(t, "redupe", "--index-dir", work, "--output-dir", out, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "2022", "completion.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "2022", "manifest.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("manifest should be opt-in: %v", err)
+	}
+}
+
+func TestRedupeRestartRejectsChangedInputs(t *testing.T) {
+	for _, change := range []string{"added", "removed", "modified", "container", "interval", "selection"} {
+		t.Run(change, func(t *testing.T) {
+			src, work, out := t.TempDir(), t.TempDir(), t.TempDir()
+			path := filepath.Join(src, "a.warc")
+			data := resourceBytes(1)
+			if change == "container" {
+				path = filepath.Join(src, "inputs.zip")
+				data = zipWithMembers(t, map[string][]byte{"a.warc": data})
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"redupe", "--index-dir", work, "--output-dir", out, src}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch change {
+			case "added":
+				err = os.WriteFile(filepath.Join(src, "b.warc"), resourceBytes(2), 0600)
+			case "removed":
+				err = os.Remove(path)
+				if err == nil {
+					err = os.WriteFile(filepath.Join(src, "b.warc"), resourceBytes(2), 0600)
+				}
+			case "modified":
+				var before os.FileInfo
+				before, err = os.Stat(path)
+				if err == nil {
+					err = os.WriteFile(path, resourceBytes(2), 0600)
+				}
+				if err == nil {
+					err = os.Chtimes(path, before.ModTime(), before.ModTime())
+				}
+			case "container":
+				err = os.Chtimes(path, time.Unix(123, 0), time.Unix(123, 0))
+			case "interval":
+				args = append(args, "--interval=month")
+
+			case "selection":
+				args = append(args, "--recursive")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "effective configuration changed") {
+				t.Fatalf("unexpected rewrite result %v", err)
+			}
+		})
+	}
+}
+
 func TestDedupMissingDigestModes(t *testing.T) {
 	for _, mode := range []string{"default", "--add-missing-digests", "-R", "both", "config"} {
 		t.Run(mode, func(t *testing.T) {
@@ -1832,6 +1964,61 @@ func TestDedupMissingDigestModes(t *testing.T) {
 				t.Fatal(types)
 			}
 		})
+	}
+}
+
+func TestRedupeRestartsPublication(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell hook")
+	}
+	dir, output, work := t.TempDir(), t.TempDir(), t.TempDir()
+	source, hook := filepath.Join(dir, "source.warc"), filepath.Join(dir, "hook")
+	records := append(resourceBytes(1), bytes.Replace(resourceBytes(2), []byte("2022-01"), []byte("2023-01"), 1)...)
+	if err := os.WriteFile(source, records, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WARC_TEST_HOOK_DIR", dir)
+	script := `#!/bin/sh
+cd "$WARC_TEST_HOOK_DIR" || exit 1
+if test -f first && ! test -f failed; then
+    touch failed
+    exit 1
+fi
+touch first
+`
+	if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"redupe", "--index-dir", work, "--output-dir", output, "--close-output-file-hook", hook, "--manifest", source}
+	if err := executeCaptureCommand(t, append(args, "--audit", "--verify-payloads")...); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil {
+		t.Fatal("expected second period publication failure")
+	}
+	manifest := filepath.Join(output, "2022", "manifest.jsonl")
+	before, err := os.Stat(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(output, "2023")); !os.IsNotExist(err) {
+		t.Fatal("second period published", err)
+	}
+	if err := executeCaptureCommand(t, args...); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(manifest)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("completed period replaced", err)
+	}
+	if _, err := os.Stat(filepath.Join(output, "2023", "completion.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatal(err)
 	}
 }
 

@@ -24,7 +24,7 @@ warc serve [FILE/DIR...] [flags]
   -c, --concurrency int                         number of input files to process in parallel (default 21)
       --continue-on-error[=true|false]          continue processing remaining files and directories after errors
       --dir-root string                         export filenames relative to this directory
-  -f, --force[=true|false]                      continue iterating even when record read errors occur
+  -f, --force[=true|false]                      scan for the next WARC or gzip signature after unexpected boundary bytes
       --ftp-pool-size int32                     size of the FTP connection pool (default 1)
       --fulltext[=true|false]                   index available text extracts in embedded Bleve
       --fulltext-dir string                     Bleve index directory (default: fulltext subdirectory of the index database)

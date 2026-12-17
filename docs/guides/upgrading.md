@@ -4,6 +4,46 @@ title: Migration notes
 
 ## Changes after v5
 
+### Check gzip layouts after the gowarc v5.1 upgrade
+
+Earlier versions could silently omit records after the first in a shared gzip
+member. Recheck original inputs if their compression layout is uncertain.
+A successful earlier audit, index or rewrite alone cannot establish completeness.
+The default reader now rejects shared or split records. [Recompress those inputs](archive-inputs.md#read-warcs-with-shared-or-split-gzip-members)
+into one gzip member per record and rebuild affected outputs and indexes in
+fresh locations. Validation rescans older checkpoints. Use fresh work and
+output directories for retained conversion and deduplication runs.
+
+### Rebuild retained state after the gowarc v5 upgrade
+
+Use fresh index and output directories for deduplication, WARC and ARC conversion,
+repair and period reconstruction when upgrading from gowarc v4. Existing
+archives remain readable. The new reader checks framing differently, and
+validation will rescan inputs with older checkpoints. Rebuild capture indexes
+if you need the updated handling of malformed HTTP.
+
+For subsequent runs, keep the same reading and selection settings when
+resuming retained output, including the same `--incomplete-tail` policy. For example, switching from a lenient conversion
+to a strict one requires a fresh run.
+
+### Restart period rewrites with a fresh index and destination
+
+The streaming `redupe` policy changes donor selection and the completion
+fingerprint. Start a new index and output directory for the first run after
+upgrading. The default is one input worker. Increase `--concurrency` when
+the choice of the first eligible donor may vary.
+
+### Update repair and preview scripts
+
+| Existing invocation | Current workflow |
+| --- | --- |
+| `convert warc --repair` or `convert warc -R` | Use `repair FILE/DIR ... --output-dir DIR` with the same writer settings. |
+| `dedup --repair` or `dedup -R` | Use `dedup --add-missing-digests` if only labels are missing. Use a separate `repair` pass when corrected record bytes or labels should influence donor selection. |
+| `audit COLLECTION --repair-to DIR` | Use `recover COLLECTION --output-dir DIR`. Keep the report, originals and backup arguments. |
+| `redupe --audit` followed by a clean rewrite | Use the preview report to inspect dependencies and add `--verify-payloads` for verified rewrite counts. The rewrite builds a fresh scratch inventory. Start with fresh index and output directories when upgrading from an older ledger. |
+
+Legacy repair settings in flags and configuration retain their behavior during the compatibility period and emit deprecation notices on stderr. Enabling both dedup flags applies legacy repair once.
+
 ### Archive paths are literal
 
 The `zip://`, `tar://`, and `tgz://` prefixes now select only the archive format.
