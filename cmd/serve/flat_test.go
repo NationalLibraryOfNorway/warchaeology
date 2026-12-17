@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -143,15 +144,23 @@ func TestFlatArchiveReplay(t *testing.T) {
 		t.Fatal(r.Code)
 	}
 	if r := request("GET", "/ready", ""); r.Code != http.StatusOK {
-		t.Fatal("ready before index removal", r.Code)
+		t.Fatal("ready before index change", r.Code)
 	}
-	if err := os.Remove(index); err != nil {
+	if err := os.Truncate(index, 0); err != nil {
 		t.Fatal(err)
 	}
 	if r := request("GET", "/ready", ""); r.Code != http.StatusServiceUnavailable {
-		t.Fatal("ready after index removal", r.Code)
+		t.Fatal("ready after index truncation", r.Code)
 	}
-
+	// Windows prevents removal while the server holds the index open.
+	if runtime.GOOS != "windows" {
+		if err := os.Remove(index); err != nil {
+			t.Fatal(err)
+		}
+		if r := request("GET", "/ready", ""); r.Code != http.StatusServiceUnavailable {
+			t.Fatal("ready after index removal", r.Code)
+		}
+	}
 }
 
 func TestFlatLegacyPostRoundTrip(t *testing.T) {
