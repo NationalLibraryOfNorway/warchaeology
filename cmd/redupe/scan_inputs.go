@@ -25,6 +25,7 @@ import (
 )
 
 type sourceSnapshot struct {
+	Path      string `json:"-"`
 	Locator   string
 	Version   filewalker.FileVersion
 	Container *filewalker.FileVersion
@@ -63,6 +64,7 @@ type stream struct {
 	mu                                sync.Mutex
 	stages                            map[string]*periodOutput
 	previewSources                    map[uint64]bool
+	identityOwners                    map[string]uint64
 	active                            []*periodOutput
 	needsURI, hasContext, hasConflict bool
 }
@@ -76,7 +78,7 @@ func (o *stream) scanInputs(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		snapshot := sourceSnapshot{Locator: locator}
+		snapshot := sourceSnapshot{Locator: locator, Path: path}
 		_, err = filewalker.PrePostHookContext(ctx, fs, path, o.OpenInputFileHook, o.CloseInputFileHook,
 			func(fs afero.Fs, path string) (stat.Result, error) { return o.scanInput(ctx, fs, path, &snapshot) })
 		if err != nil {

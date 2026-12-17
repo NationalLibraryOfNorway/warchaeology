@@ -2470,3 +2470,138 @@ func TestValidationModesConflict(t *testing.T) {
 		}
 	}
 }
+
+func TestRedupeIdentity(t *testing.T) {
+	dir := t.TempDir()
+	mixed := append(resourceBytes(1), bytes.Replace(resourceBytes(2), []byte("2022-01"), []byte("2023-01"), 1)...)
+	if err := os.WriteFile(filepath.Join(dir, "batch.warc"), append(mixed, resourceBytes(3)...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "second.warc"), resourceBytes(4), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"--one-to-one", "--name-generator=identity"} {
+		t.Run(mode, func(t *testing.T) {
+			out := t.TempDir()
+			compress := mode == "--one-to-one"
+			args := []string{"redupe", "--index-dir", t.TempDir(), "--output-dir", out, "--prefix=p-", "--verify-payloads", "--manifest", "--concurrency=2", fmt.Sprintf("--compress=%t", compress), dir, mode}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range map[string]string{"2022/p-batch.warc": "13", "2023/p-batch.warc": "2", "2022/p-second.warc": "4"} {
+				if compress {
+					name += ".gz"
+				}
+				r, err := gowarc.Open(filepath.Join(out, name), gowarc.ReaderConfig{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testcheck.Close(t, r)
+				var infoID, got string
+				for rec, err := range r.Records() {
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer testcheck.Close(t, rec)
+					h := rec.WarcRecord.WarcHeader()
+					if infoID == "" {
+						if rec.WarcRecord.Type() != gowarc.Warcinfo || h.Get(gowarc.WarcFilename) != filepath.Base(name) {
+							t.Fatalf("wrong warcinfo for %s", name)
+						}
+						infoID = rec.WarcRecord.RecordId()
+						continue
+					}
+					if h.GetId(gowarc.WarcWarcinfoID) != infoID {
+						t.Fatalf("wrong warcinfo link for %s", name)
+					}
+					got += strings.TrimPrefix(h.Get(gowarc.WarcTargetURI), "https://example.org/")
+				}
+				if got != want {
+					t.Fatalf("%s got %q want %q", name, got, want)
+				}
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, append(args[:len(args)-1], "--concurrent-writers=1", "--file-size=0")...); err == nil {
+				t.Fatal("shared writer reused identity output")
+			}
+		})
+	}
+}
+
+func TestRedupeIdentityCollision(t *testing.T) {
+	out := t.TempDir()
+	args := []string{"redupe", "--one-to-one", "--output-dir", out, "--index-dir", t.TempDir()}
+	for i := range 2 {
+		path := filepath.Join(t.TempDir(), "same.warc")
+		if err := os.WriteFile(path, resourceBytes(i), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, path)
+	}
+	if err := executeCaptureCommand(t, append(args, "--audit")...); err == nil || !strings.Contains(err.Error(), "filename collision") {
+		t.Fatalf("preview missed filename collision: %v", err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "same.warc") {
+		t.Fatalf("expected filename collision, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "2022")); !os.IsNotExist(err) {
+		t.Fatalf("published conflicting outputs: %v", err)
+	}
+}
+
+func TestRedupeIdentityAliasHooks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires shell hooks")
+	}
+	dir, out := t.TempDir(), t.TempDir()
+	for _, name := range []string{"a.warc", "b.warc"} {
+		if err := os.WriteFile(filepath.Join(dir, name), resourceBytes(1), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(t.TempDir(), "hooks")
+	t.Setenv("HOOK_LOG", log)
+	hook := filepath.Join(t.TempDir(), "hook")
+	if err := os.WriteFile(hook, []byte(`#!/bin/sh
+set -eu
+if [ "$WARC_HOOK_TYPE" = CloseOutputFile ]; then
+  test -n "$WARC_INFO_ID"
+  test "$WARC_SIZE" -eq "$(wc -c < "$WARC_FILE_NAME")"
+fi
+echo "$WARC_HOOK_TYPE $WARC_SRC_FILE_NAME" >> "$HOOK_LOG"
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, "redupe", "--one-to-one", "--output-dir", out, "--index-dir", t.TempDir(), "--open-output-file-hook", hook, "--close-output-file-hook", hook, dir); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.warc", "b.warc"} {
+		for _, kind := range []string{"OpenOutputFile", "CloseOutputFile"} {
+			if strings.Count(string(data), kind+" "+filepath.Join(dir, name)+"\n") != 1 {
+				t.Fatalf("unexpected hook calls: %s", data)
+			}
+		}
+	}
+	r, err := gowarc.Open(filepath.Join(out, "2022", "b.warc.gz"), gowarc.ReaderConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, r)
+	info, err := r.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, info)
+	if info.WarcRecord.Type() != gowarc.Warcinfo {
+		t.Fatal("missing warcinfo")
+	}
+	if _, err := r.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected only warcinfo in alias file, got %v", err)
+	}
+}

@@ -10,6 +10,7 @@ import (
 
 // RedupeConfiguration contains the effective settings shared by the report and the inventory fingerprint.
 type RedupeConfiguration struct {
+	OneToOne          bool          `json:"one_to_one,omitzero"`
 	VerifyPayloads    bool          `json:"verify_payloads"`
 	Manifest          bool          `json:"manifest"`
 	Interval          string        `json:"interval"`
@@ -46,6 +47,7 @@ func (o *RedupeOptions) configuration() RedupeConfiguration {
 
 	return RedupeConfiguration{
 		Interval:          o.Interval,
+		OneToOne:          writer.OneToOneWriter,
 		VerifyPayloads:    o.VerifyPayloads,
 		Manifest:          o.Manifest,
 		Policy:            deduplicationPolicy,

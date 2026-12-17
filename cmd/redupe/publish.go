@@ -218,11 +218,12 @@ func (o *stream) publish(ctx context.Context) error {
 }
 
 type periodOutput struct {
-	dir      string
-	config   *warcwriterconfig.WarcWriterConfig
-	manifest *jsontext.Encoder
-	file     *os.File
-	used     map[uint64]bool
+	dir        string
+	identities *warcwriterconfig.IdentitySet
+	config     *warcwriterconfig.WarcWriterConfig
+	manifest   *jsontext.Encoder
+	file       *os.File
+	used       map[uint64]bool
 }
 
 func (s *periodOutput) close() error {
@@ -230,6 +231,9 @@ func (s *periodOutput) close() error {
 	if s.file != nil {
 		err = errors.Join(s.file.Sync(), s.file.Close())
 		s.file, s.manifest = nil, nil
+	}
+	if s.identities != nil {
+		err = errors.Join(err, s.identities.Release())
 	}
 	if s.config != nil {
 		err = errors.Join(err, s.config.Close())
@@ -282,10 +286,15 @@ func (o *stream) startPeriod(period string) error {
 		return err
 	}
 	config := o.WriterConfig.ForDirectory(dir)
-	config.FileWriterOptions = append(config.FileWriterOptions, gowarc.WithWarcInfoFunc(func(b gowarc.WarcRecordBuilder) error {
+	info := func(b gowarc.WarcRecordBuilder) error {
 		_, err := b.WriteString("software: " + version.SoftwareVersion() + "\r\ndescription: redupe self-contained UTC period " + period + "\r\n")
 		return err
-	}))
+	}
+	if config.OneToOneWriter {
+		stage.identities = config.NewIdentitySet(info)
+	} else {
+		config.FileWriterOptions = append(config.FileWriterOptions, gowarc.WithWarcInfoFunc(info))
+	}
 	stage.config = config
 	return nil
 }
@@ -329,6 +338,11 @@ func (o *stream) publishPeriod(ctx context.Context, output, period string) error
 	if yr.Failed > 0 {
 		return nil
 	}
+	if stage.identities != nil {
+		if err := stage.identities.Finish(ctx); err != nil {
+			return err
+		}
+	}
 	slog.Info("Redupe verifying staged period", "period", period, "verifyPayloads", o.VerifyPayloads)
 	checksums, err := o.verifyPeriod(ctx, dir, yr.Selected-yr.Aliases)
 	if err != nil {
@@ -364,7 +378,7 @@ func (o *stream) publishPeriod(ctx context.Context, output, period string) error
 	return o.state.Update(func(tx *badger.Txn) error { return tx.Delete([]byte(key)) })
 }
 
-func (o *RedupeOptions) writeRecord(ctx context.Context, stage *periodOutput, wr gowarc.WarcRecord, p planned) (_ outputRecord, resultErr error) {
+func (o *RedupeOptions) writeRecord(ctx context.Context, stage *periodOutput, source uint64, wr gowarc.WarcRecord, p planned) (_ outputRecord, resultErr error) {
 	if p.Action == actionFull || p.Action == actionRevisit {
 		wr.WarcHeader().Set(gowarc.WarcPayloadDigest, "sha256:"+p.PayloadSHA256)
 	}
@@ -376,33 +390,13 @@ func (o *RedupeOptions) writeRecord(ctx context.Context, stage *periodOutput, wr
 		defer func() { resultErr = errors.Join(resultErr, revisit.Close()) }()
 		wr = revisit
 	}
-	date, err := wr.Date()
-	if err != nil {
-		return outputRecord{}, err
-	}
-	writer, err := stage.config.GetWarcWriterContext(ctx, "", date)
-	if err != nil {
-		return outputRecord{}, err
-	}
-	result, err := writer.Write(wr)
-	if err != nil {
-		return outputRecord{}, err
-	}
-	offset, size, ok := result.Position.PhysicalRange()
-	if !ok || offset < 0 || size <= 0 || result.FileName == "" {
-		return outputRecord{}, errors.New("missing physical output location")
-	}
-	name := result.FileName
-	if !filepath.IsAbs(name) {
-		name = filepath.Join(stage.dir, name)
-	}
-	name, err = filepath.Rel(stage.dir, name)
+	loc, err := stage.write(ctx, source, wr)
 	if err != nil {
 		return outputRecord{}, err
 	}
 	headers := inventory.ReferenceHeaders(wr)
 	output := outputRecord{
-		Period: p.Period, Location: location{filepath.ToSlash(name), offset},
+		Period: p.Period, Location: loc,
 		Type: wr.Type(), URI: headers.URI, Date: headers.Date, TargetID: headers.TargetID,
 		TargetURI: headers.TargetURI, TargetDate: headers.TargetDate, Profile: headers.Profile,
 		Digest: wr.WarcHeader().Get(gowarc.WarcPayloadDigest),
@@ -411,6 +405,38 @@ func (o *RedupeOptions) writeRecord(ctx context.Context, stage *periodOutput, wr
 		output.Payload = p.PayloadSHA256
 	}
 	return output, nil
+}
+
+func (stage *periodOutput) write(ctx context.Context, source uint64, wr gowarc.WarcRecord) (location, error) {
+	if stage.identities != nil {
+		name, offset, err := stage.identities.Write(source, wr)
+		return location{name, offset}, err
+	}
+	date, err := wr.Date()
+	if err != nil {
+		return location{}, err
+	}
+	writer, err := stage.config.GetWarcWriterContext(ctx, "", date)
+	if err != nil {
+		return location{}, err
+	}
+	result, err := writer.Write(wr)
+	if err != nil {
+		return location{}, err
+	}
+	offset, size, ok := result.Position.PhysicalRange()
+	if !ok || offset < 0 || size <= 0 || result.FileName == "" {
+		return location{}, errors.New("missing physical output location")
+	}
+	name := result.FileName
+	if !filepath.IsAbs(name) {
+		name = filepath.Join(stage.dir, name)
+	}
+	name, err = filepath.Rel(stage.dir, name)
+	if err != nil {
+		return location{}, err
+	}
+	return location{filepath.ToSlash(name), offset}, nil
 }
 
 func (o *RedupeOptions) verifyPeriod(ctx context.Context, dir string, expected int64) (map[string]string, error) {

@@ -21,6 +21,7 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/version"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
 )
 
 const (
@@ -146,6 +147,9 @@ func (o *RedupeOptions) Run(ctx context.Context) (err error) {
 		return err
 	}
 	run := &stream{RedupeOptions: o, stages: make(map[string]*periodOutput), previewSources: make(map[uint64]bool)}
+	if o.report.Configuration.OneToOne {
+		run.identityOwners = make(map[string]uint64)
+	}
 	defer func() { err = errors.Join(err, run.cleanup()) }()
 	slog.Info("Redupe scanning source WARCs", "workers", o.Concurrency)
 	if err = run.scanInputs(ctx); err != nil {
@@ -214,6 +218,27 @@ func (o *stream) fail(period string, row inventory.ReferenceOccurrence, err erro
 	return o.addFinding(period, Finding{ref, fmt.Sprintf("record %s target %q: %v", row.ID, target, err), true})
 }
 
+// Check names during preview too, before opening any output for this source.
+func (o *stream) claimIdentity(period string, file uint64) error {
+	path := o.sources[file].Path
+	key := period + "/" + warcwriterconfig.IdentityBase(path)
+	if owner, claimed := o.identityOwners[key]; claimed {
+		if owner != file {
+			return fmt.Errorf("one-to-one filename collision in %s between %q and %q", period, o.sources[owner].Path, path)
+		}
+		return nil
+	}
+	o.identityOwners[key] = file
+	stage := o.stages[period]
+	if stage == nil {
+		return nil
+	}
+	if err := o.activate(stage); err != nil {
+		return err
+	}
+	return stage.identities.Start(o.writerCtx, file, path)
+}
+
 // accept runs once per source occurrence. Retain only locations for deferred
 // records. Even a pending revisit can already be a link in another chain.
 func (o *stream) accept(ctx context.Context, period string, row inventory.ReferenceOccurrence, rec *gowarc.Record) (bool, error) {
@@ -228,6 +253,11 @@ func (o *stream) accept(ctx context.Context, period string, row inventory.Refere
 	}
 	yr.Selected++
 	stage := o.stages[period]
+	if o.identityOwners != nil {
+		if err := o.claimIdentity(period, row.File); err != nil {
+			return false, err
+		}
+	}
 	if stage != nil {
 		stage.used[row.File] = true
 	}
@@ -400,7 +430,7 @@ func (o *stream) process(ctx context.Context, period string, row inventory.Refer
 		if err := o.activate(stage); err != nil {
 			return err
 		}
-		output, err := o.writeRecord(o.writerCtx, stage, wr, p)
+		output, err := o.writeRecord(o.writerCtx, stage, row.File, wr, p)
 		if err != nil {
 			return err
 		}

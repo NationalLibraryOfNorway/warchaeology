@@ -18,6 +18,9 @@ stored in December, redupe writes the body into January's collection. January
 can then be replayed independently. Include the source WARCs that hold those
 referenced payloads, even when they come from an earlier period.
 
+Use --one-to-one to retain each input basename within each period. A file
+spanning multiple periods produces one WARC in each affected directory.
+
 Files are processed in path order by default. With --concurrency greater
 than one, donor selection can vary. Redupe retries forward references after
 scanning the inputs. Unresolved revisits prevent publication of their periods.
@@ -75,11 +78,8 @@ warc redupe SOURCE... [flags]
       --interval string                 group records by UTC year, month or day (default "year")
       --manifest[=true|false]           write a source-to-output manifest for each published period
       --min-size-gain string            minimum payload size saving required to emit a revisit (default "2KB")
-      --name-generator string           name generator strategy.
-                                        With 'identity', the input filename is reused for output (prefix/suffix may still change),
-                                        and exactly one output file is created per input file. (default "default")
-      --one-to-one[=true|false]         write each input file to exactly one output file.
-                                        Equivalent to: --concurrent-writers=1 --file-size=0 --name-generator=identity
+      --name-generator string           output naming strategy (default or identity, equivalent to --one-to-one) (default "default")
+      --one-to-one[=true|false]         keep each input basename in each UTC period (one file per input per period)
       --open-input-file-hook string     command to run before opening each input file; the command receives these environment variables:
                                             WARC_COMMAND contains the subcommand name
                                             WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)

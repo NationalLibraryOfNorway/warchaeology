@@ -29,6 +29,20 @@ can refer to it, subject to `--min-size-gain`.
 Supply `--verify-payloads` to the preview for verified rewrite counts. Preview
 reports are for inspection. Every rewrite creates a fresh temporary index while reading the source records.
 
+## Keep source filenames
+
+Use `--one-to-one` (or `--name-generator=identity`) to write one WARC per
+input in each UTC period it contributes to. For example, if `batch.warc`
+contains captures from 2022 and 2023, the default compression produces
+`2022/batch.warc.gz` and `2023/batch.warc.gz`. You can change the prefix and
+compression. File size limits and writer rotation are disabled.
+
+Deduplication still spans all files in a period. A deferred revisit goes back
+into its source's output and may appear later in the file. If every record
+is an alias, the output contains just the generated warcinfo record.
+Both preview and rewrite reject two inputs that would use the same filename
+in the same period.
+
 ## Preserve the input collection
 
 There are deliberately **no record, MIME, status, or date filters** in this

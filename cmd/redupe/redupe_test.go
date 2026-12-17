@@ -1119,6 +1119,49 @@ func TestReopenEvictedPeriod(t *testing.T) {
 	}
 }
 
+func TestIdentityDeferredRevisit(t *testing.T) {
+	a := warctest.Response(t, "a", "2023-01-01T00:00:00Z")
+	b := warctest.Revisit(t, "b", "2023-01-02T00:00:00Z", a)
+	d := warctest.ResponseWithPayload(t, "d", "2023-01-03T00:00:00Z", "other")
+	first := warctest.File(t, d, b)
+	later := filepath.Join(filepath.Dir(first), "z.warc")
+	if err := os.Rename(warctest.File(t, a), later); err != nil {
+		t.Fatal(err)
+	}
+	o := testOptions(t, first, later)
+	o.Concurrency = 1
+	o.VerifyPayloads = true
+	config, err := warcwriterconfig.New("redupe", warcwriterconfig.WithOutDir(o.OutputDir), warcwriterconfig.WithOneToOneWriter(true), warcwriterconfig.WithCompress(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.WriterConfig = config
+	if err := o.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	rows := readManifest(t, o.OutputDir, "2023")
+	if len(rows) != 3 || rows[0].ID != d.RecordId() || rows[1].Output.File != "z.warc.gz" || rows[2].ID != b.RecordId() || rows[2].Target == nil || rows[2].Target.TargetRecordId != a.RecordId() {
+		t.Fatalf("unexpected manifest: %+v", rows)
+	}
+	loc := rows[2].Output
+	if loc.File != filepath.Base(first)+".gz" || loc.Offset <= rows[0].Output.Offset {
+		t.Fatalf("wrong deferred location: %+v", loc)
+	}
+	reader, err := gowarc.Open(filepath.Join(o.OutputDir, "2023", loc.File), gowarc.ReaderConfig{Offset: loc.Offset})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, reader)
+	rec, err := reader.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, rec)
+	if rec.WarcRecord.RecordId() != b.RecordId() {
+		t.Fatal("manifest offset points to wrong record")
+	}
+}
+
 func TestBracketedWARC10Donor(t *testing.T) {
 	for _, kind := range []gowarc.RecordType{gowarc.Resource, gowarc.Response} {
 		t.Run(kind.String(), func(t *testing.T) {

@@ -54,6 +54,8 @@ func (f *RedupeFlags) AddFlags(cmd *cobra.Command) {
 	f.InputHookFlags.AddFlags(cmd)
 	f.OutputHookFlags.AddFlags(cmd)
 	f.WriterFlags.AddFlags(cmd)
+	cmd.Flags().Lookup(flag.OneToOne).Usage = "keep each input basename in each UTC period (one file per input per period)"
+	cmd.Flags().Lookup(flag.NameGenerator).Usage = "output naming strategy (default or identity, equivalent to --one-to-one)"
 	cmd.Flags().IntP(flag.Concurrency, "c", 1, flag.ConcurrencyHelp)
 	cmd.Flags().String(intervalFlag, "year", "group records by UTC year, month or day")
 	cmd.Flags().Bool(auditFlag, false, "plan without writing replacement WARCs")
@@ -116,11 +118,16 @@ func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
 	if err := o.validateInterval(); err != nil {
 		return nil, err
 	}
-	if f.WriterFlags.OneToOne() || f.WriterFlags.NameGenerator() == "identity" {
-		return nil, errors.New("redupe cannot map one input file to one output file")
+	if (writer.WarcFileNameGenerator != "default" && writer.WarcFileNameGenerator != "identity") || writer.SubDirPattern != "" {
+		return nil, errors.New("redupe uses UTC period directories with default or identity filenames")
 	}
-	if f.WriterFlags.NameGenerator() != "default" || f.WriterFlags.SubdirPattern() != "" {
-		return nil, errors.New("redupe uses period directories and the default filename generator")
+	if writer.OneToOneWriter || writer.WarcFileNameGenerator == "identity" {
+		if strings.ContainsAny(writer.FilePrefix, `/\`) {
+			return nil, errors.New("identity filename prefix cannot contain path separators")
+		}
+		writer.OneToOneWriter = true
+		writer.ConcurrentWriters = 1
+		writer.MaxFileSize = 0
 	}
 	o.Paths, err = flag.ReadSrcFileList(f.FileWalkerFlags.SrcFileListFlags.SrcFileList())
 	if err != nil {
@@ -165,6 +172,9 @@ meet --min-size-gain. For example, if January's first capture refers to a body
 stored in December, redupe writes the body into January's collection. January
 can then be replayed independently. Include the source WARCs that hold those
 referenced payloads, even when they come from an earlier period.
+
+Use --one-to-one to retain each input basename within each period. A file
+spanning multiple periods produces one WARC in each affected directory.
 
 Files are processed in path order by default. With --concurrency greater
 than one, donor selection can vary. Redupe retries forward references after
