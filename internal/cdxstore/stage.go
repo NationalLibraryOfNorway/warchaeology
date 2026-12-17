@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"strings"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/storagecodec"
 )
 

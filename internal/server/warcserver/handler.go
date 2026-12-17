@@ -14,7 +14,7 @@ import (
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/nationallibraryofnorway/gowarc/v3"
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/api"
@@ -29,7 +29,7 @@ type Config struct {
 }
 
 type Handler struct {
-	Index  index.API
+	Index  cdx.API
 	Loader loader.API
 	Config *Config
 }
@@ -49,14 +49,14 @@ func (h Handler) index(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// limit the number of results when prefix searching
-	if coreAPI.MatchType() == index.MatchTypePrefix &&
+	if coreAPI.MatchType() == cdx.MatchTypePrefix &&
 		coreAPI.Limit() == 0 {
 		coreAPI.SetLimit(h.Config.PrefixSearchLimit)
 	}
 
-	if coreAPI.Sort() == index.SortClosest &&
-		coreAPI.MatchType() == index.MatchTypeExact {
-		coreAPI.SetMatchType(index.MatchTypeVerbatim)
+	if coreAPI.Sort() == cdx.SortClosest &&
+		coreAPI.MatchType() == cdx.MatchTypeExact {
+		coreAPI.SetMatchType(cdx.MatchTypeVerbatim)
 	}
 
 	start := time.Now()
@@ -69,7 +69,7 @@ func (h Handler) index(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
-	response := make(chan index.CdxResponse)
+	response := make(chan cdx.CdxResponse)
 
 	if err = h.Index.Search(ctx, coreAPI, response); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -86,8 +86,8 @@ func (h Handler) index(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("failed result", "error", err)
 			continue
 		}
-		cdx := res.GetCdx()
-		pywb := &index.Pywb{Cdx: cdx}
+		capture := res.GetCdx()
+		pywb := &cdx.Pywb{Cdx: capture}
 
 		var b []byte
 
@@ -132,7 +132,7 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 	defer cancelQuery()
 
 	// query API
-	response := make(chan index.CdxResponse)
+	response := make(chan cdx.CdxResponse)
 	err = h.Index.Search(ctx, closestAPI, response)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -140,7 +140,7 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var res index.CdxResponse
+	var res cdx.CdxResponse
 	for res = range response {
 		err := res.GetError()
 		if errors.Is(err, context.Canceled) {
@@ -192,6 +192,12 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	headers := block.HttpHeader()
+	if headers == nil {
+		http.Error(w, "invalid archived HTTP response headers", http.StatusInternalServerError)
+		return
+	}
+
 	s := block.HttpStatusCode()
 
 	if !isRedirect(s) {
@@ -208,7 +214,7 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// handle redirect
-	location := block.HttpHeader().Get("Location")
+	location := headers.Get("Location")
 	if location == "" {
 		err := errors.New("empty redirect location")
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -235,7 +241,7 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response = make(chan index.CdxResponse)
+	response = make(chan cdx.CdxResponse)
 	err = h.Index.Search(ctx, api.ClosestRequest(closest, destination, locUrl), response)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -252,9 +258,9 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("Failed cdx response", "error", res.GetError())
 			continue
 		}
-		cdx := res.GetCdx()
-		sts = timestamp.Format14(cdx.GetSts().AsTime())
-		loc = cdx.GetUri()
+		capture := res.GetCdx()
+		sts = timestamp.Format14(capture.GetSts().AsTime())
+		loc = capture.GetUri()
 		break
 	}
 	if loc == "" {

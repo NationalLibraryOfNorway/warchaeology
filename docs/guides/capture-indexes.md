@@ -75,7 +75,12 @@ supported legend. A dash denotes a missing value, including an unknown stored
 length. Conversion retains the stored key, timestamp, redirect and robot flags.
 Use `--pywb --index-format cdx14` when indexing WARCs to resolve donor locations.
 CDX11 drops donor locations. Both legacy formats drop CDXJ extensions such as
-request method and body; the previously computed POST key survives file conversion.
+request method and body while retaining the stored POST or PUT key. When a row
+identifies a single POST or PUT method but Warchaeology cannot reconstruct its
+exact key, standalone conversion and serving retain the producer's key,
+original URL, and WARC location and omit `method` and `requestBody`. Use
+`urlkey=` to retrieve the row by its stored key. Badger imports, writable
+uploads, and deletions still reject these rows.
 A legacy row cannot represent spaces inside a field. See the
 [Library of Congress CDX description](https://www.loc.gov/preservation/digital/formats/fdd/fdd000590.shtml).
 

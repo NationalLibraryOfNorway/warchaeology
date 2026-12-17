@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nationallibraryofnorway/gowarc/v3"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 )
 

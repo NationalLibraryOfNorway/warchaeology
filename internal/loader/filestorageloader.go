@@ -10,7 +10,7 @@ import (
 	"io/fs"
 
 	"github.com/nationallibraryofnorway/gowarc/v3"
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 )
 
@@ -20,12 +20,12 @@ type FileStorageLoader struct {
 
 type captureContextKey struct{}
 
-func WithCapture(ctx context.Context, c *index.Capture) context.Context {
+func WithCapture(ctx context.Context, c *cdx.Capture) context.Context {
 	return context.WithValue(ctx, captureContextKey{}, c)
 }
 
-func CaptureFromContext(ctx context.Context) *index.Capture {
-	c, _ := ctx.Value(captureContextKey{}).(*index.Capture)
+func CaptureFromContext(ctx context.Context) *cdx.Capture {
+	c, _ := ctx.Value(captureContextKey{}).(*cdx.Capture)
 	return c
 }
 
@@ -38,7 +38,7 @@ func expectedGeneration(ctx context.Context, ref string) string {
 }
 
 func (f FileStorageLoader) RecordByStorageRef(ctx context.Context, storageRef string) (record gowarc.WarcRecord, err error) {
-	filename, offset, err := index.ParseStorageRef(storageRef)
+	filename, offset, err := cdx.ParseStorageRef(storageRef)
 	if err != nil {
 		return nil, err
 	}

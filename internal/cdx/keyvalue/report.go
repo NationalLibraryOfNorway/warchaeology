@@ -14,7 +14,7 @@ import (
 	"time"
 	"uuid"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/api"
 	"golang.org/x/net/publicsuffix"
@@ -25,14 +25,14 @@ import (
 )
 
 type ReportGenerator struct {
-	index.ReportGenerator
+	cdx.ReportGenerator
 
 	Id              string
 	UpdateInterval  time.Duration
 	UpdateThreshold int
 }
 
-func NewReportGenerator(g index.ReportGenerator) (*ReportGenerator, error) {
+func NewReportGenerator(g cdx.ReportGenerator) (*ReportGenerator, error) {
 	id := uuid.NewV7()
 	return &ReportGenerator{
 		Id:              id.String(),
@@ -42,7 +42,7 @@ func NewReportGenerator(g index.ReportGenerator) (*ReportGenerator, error) {
 	}, nil
 }
 
-func mapRequestToStructPb(req index.Request) (*structpb.Struct, error) {
+func mapRequestToStructPb(req cdx.Request) (*structpb.Struct, error) {
 	searchReq, ok := req.(*api.SearchRequest)
 	if !ok {
 		panic("assert: req (index.Request) is not a *api.SearchRequest")
@@ -59,7 +59,7 @@ func mapRequestToStructPb(req index.Request) (*structpb.Struct, error) {
 	return structpb.NewStruct(m)
 }
 
-func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*schema.Report, error) {
+func (r ReportGenerator) Generate(ctx context.Context, req cdx.Request) (*schema.Report, error) {
 	if r.Id == "" {
 		return nil, fmt.Errorf("report generator id is empty")
 	}
@@ -119,7 +119,7 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 			}
 		}()
 
-		results := make(chan index.CdxResponse)
+		results := make(chan cdx.CdxResponse)
 		err = r.Search(ctx, req, results)
 		if err != nil {
 			return
@@ -128,7 +128,7 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 		var (
 			resp                       CdxResponse
 			key                        CdxKey
-			cdx                        *schema.Cdx
+			capture                    *schema.Cdx
 			surtDomain, prevSurtDomain string
 			ts, prevTs                 time.Time
 			path, prevPath             string
@@ -138,7 +138,7 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 
 		// Group by normalized URL and timestamp. Ports and query ordering can
 		// interleave captures of the same URL, so sort the selected results.
-		orderedKeys := index.NewSorter("", false)
+		orderedKeys := cdx.NewSorter("", false)
 		defer func() { err = errors.Join(err, orderedKeys.Close()) }()
 		targets := make(map[string]struct{})
 		countKey := func(key CdxKey) {
@@ -195,7 +195,7 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 				panic("assert: result (index.CdxResponse) is not a keyvalue.CdxResponse")
 			}
 			key = resp.Key
-			cdx = resp.Value
+			capture = resp.Value
 
 			report.Progress = string(key)
 
@@ -222,16 +222,16 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 			}
 
 			// Group content type by mime type
-			contentType = strings.SplitN(cdx.GetMct(), ";", 2)[0]
+			contentType = strings.SplitN(capture.GetMct(), ";", 2)[0]
 
-			reportData.CountByStatusCode[strconv.Itoa(int(cdx.GetHsc()))]++
-			reportData.CountByRecordType[cdx.GetSrt()]++
+			reportData.CountByStatusCode[strconv.Itoa(int(capture.GetHsc()))]++
+			reportData.CountByRecordType[capture.GetSrt()]++
 			reportData.CountByContentType[contentType]++
-			scheme, _, _ := strings.Cut(cdx.GetUri(), ":")
+			scheme, _, _ := strings.Cut(capture.GetUri(), ":")
 			reportData.CountByScheme[scheme]++
-			reportData.ContentLength += uint64(cdx.GetCle())
-			reportData.PayloadLength += uint64(cdx.GetPle())
-			if length := cdx.GetRle(); length >= 0 {
+			reportData.ContentLength += uint64(capture.GetCle())
+			reportData.PayloadLength += uint64(capture.GetPle())
+			if length := capture.GetRle(); length >= 0 {
 				reportData.RecordLength += uint64(length)
 			}
 		}

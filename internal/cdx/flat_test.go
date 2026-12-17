@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package index
+package cdx
 
 import (
 	"bytes"
@@ -137,6 +137,13 @@ func TestFlatIndexReadFailures(t *testing.T) {
 	for _, row := range []string{"bad", "key 20251102030405 {broken}"} {
 		if err := WalkIndex(t.Context(), strings.NewReader(row), func(*Capture) error { return nil }); err == nil {
 			t.Fatal("accepted malformed input")
+		}
+	}
+	for _, query := range []string{"__wb_method=post&__wb_method=put", "__wb_method=patch"} {
+		row := strings.Replace(legacyRecord, "org,example)/", "org,example)/?"+query, 1)
+		err := WalkIndex(t.Context(), strings.NewReader(CDX11Legend+"\n"+row), func(*Capture) error { return nil })
+		if err == nil || !strings.Contains(err.Error(), "line 2: ambiguous legacy request method") {
+			t.Errorf("query %q: got %v", query, err)
 		}
 	}
 	var data bytes.Buffer

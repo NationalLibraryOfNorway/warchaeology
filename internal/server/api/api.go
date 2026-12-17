@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
 	whatwgUrl "github.com/nationallibraryofnorway/whatwg-url/url"
 )
@@ -82,8 +82,8 @@ type SearchRequest struct {
 	limit       int
 	filter      Filter
 	ssurt       string
-	matchType   index.MatchType
-	sort        index.Sort
+	matchType   cdx.MatchType
+	sort        cdx.Sort
 	closest     string
 	output      string
 	fields      []string
@@ -103,15 +103,15 @@ func (c *SearchRequest) Ssurt() string {
 	return c.ssurt
 }
 
-func (c *SearchRequest) Sort() index.Sort {
+func (c *SearchRequest) Sort() cdx.Sort {
 	return c.sort
 }
 
-func (c *SearchRequest) DateRange() index.DateRange {
+func (c *SearchRequest) DateRange() cdx.DateRange {
 	return c.dateRange
 }
 
-func (c *SearchRequest) Filter() index.Filter {
+func (c *SearchRequest) Filter() cdx.Filter {
 	return c.filter
 }
 
@@ -119,7 +119,7 @@ func (c *SearchRequest) Limit() int {
 	return c.limit
 }
 
-func (c *SearchRequest) MatchType() index.MatchType {
+func (c *SearchRequest) MatchType() cdx.MatchType {
 	return c.matchType
 }
 
@@ -135,7 +135,7 @@ func (c *SearchRequest) SetLimit(limit int) {
 	c.limit = limit
 }
 
-func (c *SearchRequest) SetMatchType(matchType index.MatchType) {
+func (c *SearchRequest) SetMatchType(matchType cdx.MatchType) {
 	c.matchType = matchType
 }
 
@@ -160,17 +160,17 @@ func (c *SearchRequest) Parse(values url.Values) error {
 		}
 		switch matchType {
 		case MatchTypeExact:
-			c.matchType = index.MatchTypeExact
+			c.matchType = cdx.MatchTypeExact
 		case MatchTypePrefix:
-			c.matchType = index.MatchTypePrefix
+			c.matchType = cdx.MatchTypePrefix
 		case MatchTypeHost:
-			c.matchType = index.MatchTypeHost
+			c.matchType = cdx.MatchTypeHost
 		case MatchTypeDomain:
-			c.matchType = index.MatchTypeDomain
+			c.matchType = cdx.MatchTypeDomain
 		case MatchTypeVerbatim:
-			c.matchType = index.MatchTypeVerbatim
+			c.matchType = cdx.MatchTypeVerbatim
 		default:
-			c.matchType = index.MatchTypeExact
+			c.matchType = cdx.MatchTypeExact
 		}
 	}
 
@@ -186,7 +186,7 @@ func (c *SearchRequest) Parse(values url.Values) error {
 		}
 		c.originalURI = urlStr
 		c.whatwgUrl = u
-		c.ssurt = index.CanonicalKey(u.String())
+		c.ssurt = cdx.CanonicalKey(u.String())
 	}
 
 	// Date range
@@ -230,11 +230,11 @@ func (c *SearchRequest) Parse(values url.Values) error {
 		}
 		switch sort {
 		case SortReverse:
-			c.sort = index.SortDesc
+			c.sort = cdx.SortDesc
 		case SortClosest:
-			c.sort = index.SortClosest
+			c.sort = cdx.SortClosest
 		default:
-			c.sort = index.SortAsc
+			c.sort = cdx.SortAsc
 		}
 	}
 
@@ -263,10 +263,10 @@ func ClosestRequest(closest, originalURI string, url *whatwgUrl.Url) *SearchRequ
 	return &SearchRequest{
 		whatwgUrl:   url,
 		originalURI: originalURI,
-		ssurt:       index.CanonicalKey(url.String()),
+		ssurt:       cdx.CanonicalKey(url.String()),
 		limit:       1,
-		sort:        index.SortClosest,
+		sort:        cdx.SortClosest,
 		closest:     closest,
-		matchType:   index.MatchTypeVerbatim,
+		matchType:   cdx.MatchTypeVerbatim,
 	}
 }

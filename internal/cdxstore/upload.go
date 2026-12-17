@@ -17,7 +17,7 @@ import (
 	"uuid"
 
 	"github.com/dgraph-io/badger/v4"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/storagecodec"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
 )

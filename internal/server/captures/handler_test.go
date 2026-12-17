@@ -15,7 +15,7 @@ import (
 	"sync"
 	"testing"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -198,6 +198,14 @@ func TestLegacyUploadQueryAndDelete(t *testing.T) {
 		return w.Body.String()
 	}
 	req("PUT", "/collections/test", "")
+	const mismatched = "example.com/search?__wb_method=post&q=cats 20250102030405 https://example.com/search text/html 200 - - - 40 2 test.warc"
+	for _, path := range []string{"/collections/test/cdx", "/collections/test/delete"} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodPost, path, strings.NewReader(cdx.CDX11Legend+"\n"+mismatched)))
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "line 2: cannot reconstruct legacy request key") {
+			t.Errorf("%s: got %d with body %q", path, w.Code, w.Body.String())
+		}
+	}
 	row := "producer-key 20250102030405 https://example.org/ text/html 200 - - - 40 2 test.warc"
 	req("POST", "/collections/test/cdx", row+" 77 8 donor.warc")
 	got := req("GET", "/collections/test/cdx?url=https://example.org/&output=cdx14", "")

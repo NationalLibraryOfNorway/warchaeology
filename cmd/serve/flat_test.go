@@ -6,13 +6,14 @@ package serve
 import (
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
 )
 
@@ -173,5 +174,40 @@ func TestFlatLegacyPostRoundTrip(t *testing.T) {
 	c, err := cdx.ParseIngestLine(w.Body.Bytes())
 	if err != nil || c.GetMethod() != "POST" || c.GetRequestBody() != "x=1" || c.GetSsu() != strings.Fields(row)[0] {
 		t.Fatal(c, err)
+	}
+}
+
+func TestFlatLegacyRequestWithProducerKey(t *testing.T) {
+	const key = "example.com/search?__wb_method=post&q=cats"
+	const prefix = key + " 20250102030405 "
+	const row = prefix + "https://example.com/search text/html 200 - - - 40 2 test.warc"
+	const fields = `"filename":"test.warc","length":"40","mime":"text/html","offset":"2"`
+	for _, tc := range []struct {
+		format, legend, donorColumns, donorFields string
+	}{
+		{format: "cdx11", legend: cdx.CDX11Legend + "\n"},
+		{format: "cdx14", donorColumns: " 77 8 donor.warc", donorFields: `,"orig.filename":"donor.warc","orig.length":"77","orig.offset":"8"`},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "index.cdx")
+			if err := os.WriteFile(path, []byte(tc.legend+row+tc.donorColumns+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			idx, err := cdx.OpenFlat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testcheck.Close(t, idx)
+			h, err := (&ServeOptions{}).flatHandler(t.Context(), idx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cdx?urlkey="+url.QueryEscape(key), nil))
+			want := prefix + "{" + fields + tc.donorFields + `,"status":"200","url":"https://example.com/search"}` + "\n"
+			if w.Code != http.StatusOK || w.Body.String() != want {
+				t.Fatalf("got %d with body %q, want 200 with body %q", w.Code, w.Body.String(), want)
+			}
+		})
 	}
 }

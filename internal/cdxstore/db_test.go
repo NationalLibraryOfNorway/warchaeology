@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/api"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/storagecodec"
@@ -61,8 +61,8 @@ func TestBackendContract(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			c := func(source, key, id string) *index.Capture {
-				return &index.Capture{
+			c := func(source, key, id string) *cdx.Capture {
+				return &cdx.Capture{
 					Source:   source,
 					Uri:      "https://example.com/",
 					Ssu:      key,
@@ -90,7 +90,7 @@ func TestBackendContract(t *testing.T) {
 			count := func(want int) {
 				t.Helper()
 				n := 0
-				if e := db.Scan(ctx, "", "", func(_ *index.Capture) error { n++; return nil }); e != nil {
+				if e := db.Scan(ctx, "", "", func(_ *cdx.Capture) error { n++; return nil }); e != nil {
 					t.Fatal(e)
 				}
 				if n != want {
@@ -112,12 +112,12 @@ func TestBackendContract(t *testing.T) {
 			if ref, e := db.GetStorageRef(ctx, "one"); e != nil || ref != "" {
 				t.Fatalf("stale ID: %q, %v", ref, e)
 			}
-			q, e := index.ParseQuery(map[string][]string{"url": {"https://example.com/changed"}, "sort": {"closest"}, "closest": {"2020"}})
+			q, e := cdx.ParseQuery(map[string][]string{"url": {"https://example.com/changed"}, "sort": {"closest"}, "closest": {"2020"}})
 			if e != nil {
 				t.Fatal(e)
 			}
 			n := 0
-			if _, e = q.Run(ctx, db, func(c *index.Capture) error {
+			if _, e = q.Run(ctx, db, func(c *cdx.Capture) error {
 				n++
 				if c.GetRef() == "" {
 					t.Error("sort lost storage reference")
@@ -206,7 +206,7 @@ func TestSameFileIDOccurrences(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, offset := range []int64{0, 100} {
-		c := &index.Capture{
+		c := &cdx.Capture{
 			Source: "source",
 			Ssu:    "example)/",
 			Sts:    timestamppb.New(time.Now()),
@@ -225,7 +225,7 @@ func TestSameFileIDOccurrences(t *testing.T) {
 		t.Fatal("same-file ID collision was overwritten")
 	}
 	var n int
-	if err := db.CapturesByID(ctx, "duplicate", func(_ *index.Capture) error { n++; return nil }); err != nil {
+	if err := db.CapturesByID(ctx, "duplicate", func(_ *cdx.Capture) error { n++; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {
@@ -240,7 +240,7 @@ func TestLegacyCatalogueRevisitLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &index.Capture{Uri: "https://example.org/", Ssu: "stored-post-key", Sts: timestamppb.Now(), Source: "donor.warc", Ref: "warcfile:donor.warc#0"}
+	c := &cdx.Capture{Uri: "https://example.org/", Ssu: "stored-post-key", Sts: timestamppb.Now(), Source: "donor.warc", Ref: "warcfile:donor.warc#0"}
 	if err := db.WriteCapture(ctx, c); err != nil {
 		t.Fatal(err)
 	}
@@ -271,13 +271,13 @@ func TestURIRecordIDIsExact(t *testing.T) {
 	}
 	defer testcheck.Close(t, d)
 	for i, id := range []string{"https://records.example/id", "https://records.example/id/nested"} {
-		c := &index.Capture{Ssu: "com,example)/", Rid: id, Offset: int64(i), Sts: timestamppb.New(time.Now())}
+		c := &cdx.Capture{Ssu: "com,example)/", Rid: id, Offset: int64(i), Sts: timestamppb.New(time.Now())}
 		if e = d.WriteCapture(ctx, c); e != nil {
 			t.Fatal(e)
 		}
 	}
 	n := 0
-	if e = d.CapturesByID(ctx, "https://records.example/id", func(c *index.Capture) error {
+	if e = d.CapturesByID(ctx, "https://records.example/id", func(c *cdx.Capture) error {
 		n++
 		if c.GetRid() != "https://records.example/id" {
 			t.Fatal(c.GetRid())
@@ -319,7 +319,7 @@ func TestReindexSameOffsetPreservesCaptureCount(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"source.warc", "archive/source.warc"} {
-			capture := &index.Capture{
+			capture := &cdx.Capture{
 				Uri: "https://example.org/", Ssu: "org,example)/",
 				Filename: name, Source: source, Sts: timestamppb.New(time.Unix(100, 0)),
 			}
@@ -372,7 +372,7 @@ func TestInterruptedResetRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := &index.Capture{Uri: "https://example.org/", Ssu: "org,example)/", Filename: source, Source: source, Sts: timestamppb.Now()}
+		c := &cdx.Capture{Uri: "https://example.org/", Ssu: "org,example)/", Filename: source, Source: source, Sts: timestamppb.Now()}
 		if err = db.WriteCapture(fileCtx, c); err != nil {
 			t.Fatal(err)
 		}
@@ -417,7 +417,7 @@ func TestInterruptedResetRecovery(t *testing.T) {
 	if rev, err := db.TextRevision(ctx); err != nil || rev == "" {
 		t.Fatalf("revision=%q error=%v", rev, err)
 	}
-	if err = db.Scan(ctx, "", "", func(*index.Capture) error { return errors.New("capture survived reset") }); err != nil {
+	if err = db.Scan(ctx, "", "", func(*cdx.Capture) error { return errors.New("capture survived reset") }); err != nil {
 		t.Fatal(err)
 	}
 	write()
@@ -466,7 +466,7 @@ func TestLegacyInlineAndOverflowCoexist(t *testing.T) {
 	}
 	defer testcheck.Close(t, d)
 	key := "com,example)/" + strings.Repeat("x", InlineURLKeyLimit)
-	legacy := &index.Capture{Ssu: key, Uri: "https://example.com/", Sts: timestamppb.New(time.Unix(100, 0)), Filename: "f.warc", Rid: "old", Ref: "old"}
+	legacy := &cdx.Capture{Ssu: key, Uri: "https://example.com/", Sts: timestamppb.New(time.Unix(100, 0)), Filename: "f.warc", Rid: "old", Ref: "old"}
 	raw, err := storagecodec.Encode(legacy)
 	if err != nil {
 		t.Fatal(err)
@@ -492,10 +492,10 @@ func TestLegacyInlineAndOverflowCoexist(t *testing.T) {
 		t.Fatal(err)
 	}
 	var inlineIDs []string
-	if err := d.ScanInline(ctx, "", "", func(c *index.Capture) error { inlineIDs = append(inlineIDs, c.Rid); return nil }); err != nil || strings.Join(inlineIDs, ",") != "old" {
+	if err := d.ScanInline(ctx, "", "", func(c *cdx.Capture) error { inlineIDs = append(inlineIDs, c.Rid); return nil }); err != nil || strings.Join(inlineIDs, ",") != "old" {
 		t.Fatalf("legacy inline scan: %v, %v", inlineIDs, err)
 	}
-	visits := func(c *index.Capture) error {
+	visits := func(c *cdx.Capture) error {
 		if c.GetRid() != "new" || c.GetSsu() != key {
 			return errors.New("incorrect target capture")
 		}
@@ -506,13 +506,13 @@ func TestLegacyInlineAndOverflowCoexist(t *testing.T) {
 		t.Fatalf("ID lookup failed: %v", err)
 	}
 	count := 0
-	if err := d.VisitCapturesByTarget(ctx, newer.Uri, newer.Sts.AsTime(), func(c *index.Capture) error { count++; return visits(c) }); err != nil || count != 1 {
+	if err := d.VisitCapturesByTarget(ctx, newer.Uri, newer.Sts.AsTime(), func(c *cdx.Capture) error { count++; return visits(c) }); err != nil || count != 1 {
 		t.Fatalf("revisit candidate count %d, error %v", count, err)
 	}
 	scan := func() {
 		var ids []string
-		q := index.Query{Key: key, Lower: key + " ", Upper: key + "!", Order: "reverse"}
-		if err := d.ScanOrdered(ctx, q, func(c *index.Capture) error { ids = append(ids, c.Rid); return nil }); err != nil || strings.Join(ids, ",") != "new,old" {
+		q := cdx.Query{Key: key, Lower: key + " ", Upper: key + "!", Order: "reverse"}
+		if err := d.ScanOrdered(ctx, q, func(c *cdx.Capture) error { ids = append(ids, c.Rid); return nil }); err != nil || strings.Join(ids, ",") != "new,old" {
 			t.Fatalf("mixed ordered scan: %v %v", ids, err)
 		}
 	}
@@ -532,7 +532,7 @@ func TestReportUnknownLengths(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testcheck.Close(t, db)
-	var decoder index.RowDecoder
+	var decoder cdx.RowDecoder
 	for i, length := range []string{"-", "0", "12"} {
 		row := fmt.Sprintf("org,example)/ 20250101000000 https://example.org/ text/plain 200 - - - %s %d a.warc", length, i)
 		c, err := decoder.Decode([]byte(row), true)
@@ -590,7 +590,7 @@ func TestReportCaptureCountsAcrossSortOrders(t *testing.T) {
 	}
 	defer testcheck.Close(t, db)
 	for _, stamp := range []string{"20250101000000", "20250101000004", "20250102000000"} {
-		var decoder index.RowDecoder
+		var decoder cdx.RowDecoder
 		c, err := decoder.Decode([]byte("org,example)/ "+stamp+" https://example.org/ text/plain 200 - - - 1 0 a.warc"), true)
 		if err != nil {
 			t.Fatal(err)
@@ -632,7 +632,7 @@ func TestReportGroupsNondefaultPort(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testcheck.Close(t, db)
-	var decoder index.RowDecoder
+	var decoder cdx.RowDecoder
 	for _, row := range []string{
 		"unused 20250101000000 https://example.org/ text/plain 200 - - - 1 0 a.warc",
 		"unused 20250101000001 https://example.org:8080/ text/plain 200 - - - 1 1 a.warc",
@@ -677,7 +677,7 @@ func TestCanceledReportDoesNotComplete(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testcheck.Close(t, db)
-	var decoder index.RowDecoder
+	var decoder cdx.RowDecoder
 	c, err := decoder.Decode([]byte("unused 20250101000000 https://example.org/ text/plain 200 - - - 1 0 a.warc"), true)
 	if err != nil {
 		t.Fatal(err)
@@ -723,7 +723,7 @@ func TestReportCountsDistinctRegistrableTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testcheck.Close(t, db)
-	var decoder index.RowDecoder
+	var decoder cdx.RowDecoder
 	for _, row := range []string{
 		"unused 20250101000000 https://a.amazonaws.com/ text/plain 200 - - - 1 0 a.warc",
 		"unused 20250101000001 https://bucket.s3.amazonaws.com/ text/plain 200 - - - 1 1 a.warc",

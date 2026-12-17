@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package index
+package cdx
 
 import (
 	"bytes"
@@ -91,7 +91,7 @@ func (d *RowDecoder) Decode(line []byte, upload bool) (*Capture, error) {
 	}
 	c, err := parseCaptureLine(row, mode)
 	if err == nil && (upload || d.recoverRequest) {
-		err = recoverLegacyRequest(c, cols[0])
+		err = recoverLegacyRequest(c, cols[0], upload)
 		if err == nil && !upload && c.GetMethod() != "" {
 			m["method"], m["requestBody"] = c.GetMethod(), c.GetRequestBody()
 			c.ExtraJson, err = json.Marshal(m, json.Deterministic(true))
@@ -102,8 +102,9 @@ func (d *RowDecoder) Decode(line []byte, upload bool) (*Capture, error) {
 
 // Legacy rows carry POST and PUT identity only in the canonical query. Remove
 // the original URL's parameters (including duplicates) and verify the result
-// with the same key builder used for CDXJ uploads.
-func recoverLegacyRequest(c *Capture, stored string) error {
+// with the same key builder used for CDXJ uploads. Standalone reads keep the
+// decoded row when the producer's key cannot be reproduced.
+func recoverLegacyRequest(c *Capture, stored string, upload bool) error {
 	_, query, _ := strings.Cut(stored, "?")
 	if !strings.Contains(strings.ToLower(query), "__wb_method=") {
 		return nil
@@ -138,10 +139,16 @@ func recoverLegacyRequest(c *Capture, stored string) error {
 	if method == "" {
 		return nil
 	}
-	Augment(c, method, strings.Join(body, "&"))
-	if c.GetSsu() != stored {
-		return fmt.Errorf("cannot reconstruct legacy request key; supply CDXJ request metadata")
+	requestBody := strings.Join(body, "&")
+	if requestKey(c.GetUri(), method, requestBody) != stored {
+		if upload {
+			return fmt.Errorf("cannot reconstruct legacy request key; supply CDXJ request metadata")
+		}
+		return nil
 	}
+	c.Ssu = stored
+	c.Method = method
+	c.RequestBody = requestBody
 	return nil
 }
 

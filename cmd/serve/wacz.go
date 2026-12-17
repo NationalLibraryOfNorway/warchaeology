@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/archiveapi"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/wacz"
 	"github.com/spf13/cobra"

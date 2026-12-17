@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package index
+package cdx
 
 import (
 	"bytes"
@@ -327,8 +327,12 @@ func Augment(c *Capture, method, query string) {
 	}
 	c.Method = method
 	c.RequestBody = query
+	c.Ssu = requestKey(c.GetUri(), method, query)
+}
+
+func requestKey(uri, method, query string) string {
 	sep := "?"
-	target, _, _ := strings.Cut(c.GetUri(), "#")
+	target, _, _ := strings.Cut(uri, "#")
 	if strings.Contains(target, "?") {
 		sep = "&"
 	}
@@ -336,5 +340,5 @@ func Augment(c *Capture, method, query string) {
 	if query != "" {
 		raw += "&" + query
 	}
-	c.Ssu = CanonicalKey(raw)
+	return CanonicalKey(raw)
 }

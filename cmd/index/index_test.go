@@ -19,7 +19,7 @@ import (
 
 	"github.com/nationallibraryofnorway/gowarc/v3"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filter"
@@ -79,6 +79,51 @@ func entries(t *testing.T, s string) []any {
 		out = append(out, []any{fields[0], fields[1], m})
 	}
 	return out
+}
+
+func TestConvertLegacyRequestWithProducerKey(t *testing.T) {
+	const prefix = "example.com/search?__wb_method=post&q=cats 20250102030405 "
+	const row = prefix + "https://example.com/search text/html 200 - - - 40 2 test.warc"
+	const fields = `"url":"https://example.com/search","mime":"text/html","status":"200","length":"40","offset":"2","filename":"test.warc"`
+	for _, tc := range []struct {
+		format, legend, donorColumns, donorFields string
+	}{
+		{format: "cdx11", legend: cdx.CDX11Legend + "\n"},
+		{format: "cdx14", donorColumns: " 77 8 donor.warc", donorFields: `,"orig.length":"77","orig.offset":"8","orig.filename":"donor.warc"`},
+	} {
+		t.Run(tc.format, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "input.cdx")
+			if err := os.WriteFile(path, []byte(tc.legend+row+tc.donorColumns+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			var out bytes.Buffer
+			sink, err := cdx.NewOutput(&out, "-", "cdxj", "", false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testcheck.Close(t, sink)
+			o := options(sink, path)
+			defer testcheck.Close(t, o)
+			if err := o.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			want := prefix + "{" + fields + tc.donorFields + "}"
+			if !reflect.DeepEqual(entries(t, out.String()), entries(t, want)) {
+				t.Fatalf("got %s, want %s", out.String(), want)
+			}
+
+			db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: badgerFormat, Dir: t.TempDir(), IndexOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testcheck.Close(t, db)
+			imp := options(db, path)
+			defer testcheck.Close(t, imp)
+			if err := imp.Run(t.Context()); err == nil || !strings.Contains(err.Error(), "cannot reconstruct legacy request key") {
+				t.Fatalf("Badger import error = %v", err)
+			}
+		})
+	}
 }
 
 func TestPinnedCDXJ(t *testing.T) {

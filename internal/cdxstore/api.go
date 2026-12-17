@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"uuid"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/keyvalue"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
 	"google.golang.org/protobuf/proto"
@@ -25,15 +25,15 @@ func send[T any](ctx context.Context, ch chan<- T, v T) error {
 	}
 }
 
-func (d *DB) Search(ctx context.Context, req index.Request, out chan<- index.CdxResponse) error {
+func (d *DB) Search(ctx context.Context, req cdx.Request, out chan<- cdx.CdxResponse) error {
 	return d.runAsync(ctx, func(ctx context.Context) {
 		defer close(out)
 		q := queryFromRequest(req)
 		var uri string
-		if req.MatchType() == index.MatchTypeVerbatim {
+		if req.MatchType() == cdx.MatchTypeVerbatim {
 			uri = req.OriginalURI()
 		}
-		q.Predicate = func(c *index.Capture) bool {
+		q.Predicate = func(c *cdx.Capture) bool {
 			if uri != "" && c.GetUri() != uri {
 				return false
 			}
@@ -45,16 +45,16 @@ func (d *DB) Search(ctx context.Context, req index.Request, out chan<- index.Cdx
 			}
 			return true
 		}
-		_, e := q.Run(ctx, d, func(c *index.Capture) error {
-			return send[index.CdxResponse](ctx, out, keyvalue.CdxResponse{Key: keyvalue.CdxKey(captureKey(c)[2:]), Value: c})
+		_, e := q.Run(ctx, d, func(c *cdx.Capture) error {
+			return send[cdx.CdxResponse](ctx, out, keyvalue.CdxResponse{Key: keyvalue.CdxKey(captureKey(c)[2:]), Value: c})
 		})
 		if e != nil {
-			_ = send[index.CdxResponse](ctx, out, keyvalue.CdxResponse{Error: e})
+			_ = send[cdx.CdxResponse](ctx, out, keyvalue.CdxResponse{Error: e})
 		}
 	})
 }
 
-func (d *DB) ListFileInfo(ctx context.Context, req index.Request, out chan<- index.FileInfoResponse) error {
+func (d *DB) ListFileInfo(ctx context.Context, req cdx.Request, out chan<- cdx.FileInfoResponse) error {
 	return d.runAsync(ctx, func(ctx context.Context) {
 		defer close(out)
 		count := 0
@@ -67,15 +67,15 @@ func (d *DB) ListFileInfo(ctx context.Context, req index.Request, out chan<- ind
 				return e
 			}
 			count++
-			return send[index.FileInfoResponse](ctx, out, keyvalue.FileInfoResponse{FileInfo: cp.File})
+			return send[cdx.FileInfoResponse](ctx, out, keyvalue.FileInfoResponse{FileInfo: cp.File})
 		})
 		if e != nil && !errors.Is(e, errStop) {
-			_ = send[index.FileInfoResponse](ctx, out, keyvalue.FileInfoResponse{Error: e})
+			_ = send[cdx.FileInfoResponse](ctx, out, keyvalue.FileInfoResponse{Error: e})
 		}
 	})
 }
 
-func (d *DB) ListStorageRef(ctx context.Context, req index.Request, out chan<- index.IdResponse) error {
+func (d *DB) ListStorageRef(ctx context.Context, req cdx.Request, out chan<- cdx.IdResponse) error {
 	return d.runAsync(ctx, func(ctx context.Context) {
 		defer close(out)
 		n := 0
@@ -104,10 +104,10 @@ func (d *DB) ListStorageRef(ctx context.Context, req index.Request, out chan<- i
 				return nil
 			}
 			n++
-			return send[index.IdResponse](ctx, out, keyvalue.IdResponse{Key: c.GetRid(), Value: c.GetRef()})
+			return send[cdx.IdResponse](ctx, out, keyvalue.IdResponse{Key: c.GetRid(), Value: c.GetRef()})
 		})
 		if e != nil && !errors.Is(e, errStop) {
-			_ = send[index.IdResponse](ctx, out, keyvalue.IdResponse{Error: e})
+			_ = send[cdx.IdResponse](ctx, out, keyvalue.IdResponse{Error: e})
 		}
 	})
 }
@@ -115,7 +115,7 @@ func (d *DB) ListStorageRef(ctx context.Context, req index.Request, out chan<- i
 func (d *DB) Debug(ctx context.Context, req keyvalue.DebugRequest, out chan<- keyvalue.CdxResponse) error {
 	return d.runAsync(ctx, func(ctx context.Context) {
 		defer close(out)
-		e := d.Scan(ctx, req.Key, "", func(c *index.Capture) error {
+		e := d.Scan(ctx, req.Key, "", func(c *cdx.Capture) error {
 			return send(ctx, out, keyvalue.CdxResponse{Key: keyvalue.CdxKey(captureKey(c)[2:]), Value: c})
 		})
 		if e != nil {
@@ -124,7 +124,7 @@ func (d *DB) Debug(ctx context.Context, req keyvalue.DebugRequest, out chan<- ke
 	})
 }
 
-func (d *DB) CreateReport(ctx context.Context, req index.Request) (*schema.Report, error) {
+func (d *DB) CreateReport(ctx context.Context, req cdx.Request) (*schema.Report, error) {
 	if d.readOnly || d.indexOnly {
 		return nil, ErrReadOnly
 	}
@@ -163,7 +163,7 @@ func (d *DB) GetReport(ctx context.Context, id string) (*schema.Report, error) {
 	return r, proto.Unmarshal(b, r)
 }
 
-func (d *DB) ListReports(ctx context.Context, req index.Request, out chan<- index.ReportResponse) error {
+func (d *DB) ListReports(ctx context.Context, req cdx.Request, out chan<- cdx.ReportResponse) error {
 	return d.runAsync(ctx, func(ctx context.Context) {
 		defer close(out)
 		e := d.kv.Scan(ctx, "r/", "r0", func(_ string, b []byte) error {
@@ -171,10 +171,10 @@ func (d *DB) ListReports(ctx context.Context, req index.Request, out chan<- inde
 			if e := proto.Unmarshal(b, r); e != nil {
 				return e
 			}
-			return send[index.ReportResponse](ctx, out, keyvalue.ReportResponse{Value: r})
+			return send[cdx.ReportResponse](ctx, out, keyvalue.ReportResponse{Value: r})
 		})
 		if e != nil {
-			_ = send[index.ReportResponse](ctx, out, keyvalue.ReportResponse{Error: e})
+			_ = send[cdx.ReportResponse](ctx, out, keyvalue.ReportResponse{Error: e})
 		}
 	})
 }
@@ -218,7 +218,7 @@ func (d *DB) DeleteTask(id string) {
 	d.wg.Done()
 }
 
-var _ index.API = (*DB)(nil)
+var _ cdx.API = (*DB)(nil)
 
 func (d *DB) runAsync(ctx context.Context, fn func(context.Context)) error {
 	d.mu.Lock()

@@ -14,7 +14,7 @@ import (
 	"sync"
 	"uuid"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/storagecodec"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
@@ -148,22 +148,22 @@ func identity(source string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func captureIdentityPrefix(c *index.Capture) string {
+func captureIdentityPrefix(c *cdx.Capture) string {
 	return "c/" + c.GetSsu() + " " + timestamp.FormatNano(c.GetSts().AsTime()) + " " + identity(c.GetFilename()) + " " + fmt.Sprintf("%020d", c.GetOffset()) + " "
 }
-func captureBase(c *index.Capture) string {
+func captureBase(c *cdx.Capture) string {
 	return captureIdentityPrefix(c) + identity(c.GetSource()) + " "
 }
 
-func captureKey(c *index.Capture) string { return captureBase(c) + c.GetGeneration() }
-func recordKey(c *index.Capture) string {
+func captureKey(c *cdx.Capture) string { return captureBase(c) + c.GetGeneration() }
+func recordKey(c *cdx.Capture) string {
 	return "i/" + identity(c.GetRid()) + "/" + identity(c.GetSource()) + "/" + fmt.Sprintf("%020d", c.GetOffset()) + "/" + c.GetGeneration()
 }
-func decodeCapture(k string, b []byte) (*index.Capture, error) {
+func decodeCapture(k string, b []byte) (*cdx.Capture, error) {
 	key, _, _ := strings.Cut(strings.TrimPrefix(k, "c/"), " ")
 	return storagecodec.Decode(b, key)
 }
-func (d *DB) WriteCapture(ctx context.Context, c *index.Capture) error {
+func (d *DB) WriteCapture(ctx context.Context, c *cdx.Capture) error {
 	if d.readOnly {
 		return ErrReadOnly
 	}
@@ -214,16 +214,16 @@ func (d *DB) WriteCapture(ctx context.Context, c *index.Capture) error {
 
 type scanRange func(context.Context, string, string, func(string, []byte) error) error
 
-func (d *DB) Scan(ctx context.Context, lower, upper string, emit func(*index.Capture) error) error {
+func (d *DB) Scan(ctx context.Context, lower, upper string, emit func(*cdx.Capture) error) error {
 	return d.scanVisible(ctx, lower, upper, emit, d.kv.Scan)
 }
 
 // ScanInline visits only inline capture rows, including those written by legacy catalogues.
-func (d *DB) ScanInline(ctx context.Context, lower, upper string, emit func(*index.Capture) error) error {
+func (d *DB) ScanInline(ctx context.Context, lower, upper string, emit func(*cdx.Capture) error) error {
 	return d.scanVisible(ctx, lower, upper, emit, d.kv.(*badgerKV).scanPhysical)
 }
 
-func (d *DB) scanVisible(ctx context.Context, lower, upper string, emit func(*index.Capture) error, scan scanRange) error {
+func (d *DB) scanVisible(ctx context.Context, lower, upper string, emit func(*cdx.Capture) error, scan scanRange) error {
 	ctx, done, e := d.operation(ctx)
 	if e != nil {
 		return e
@@ -234,11 +234,11 @@ func (d *DB) scanVisible(ctx context.Context, lower, upper string, emit func(*in
 	return d.scan(ctx, lower, upper, emit, scan)
 }
 
-func (d *DB) scan(ctx context.Context, lower, upper string, emit func(*index.Capture) error, scan scanRange) error {
+func (d *DB) scan(ctx context.Context, lower, upper string, emit func(*cdx.Capture) error, scan scanRange) error {
 	if upper == "" {
 		upper = "\xff"
 	}
-	var current *index.Capture
+	var current *cdx.Capture
 	var base string
 	flush := func() error {
 		if current != nil && current.GetSrt() != deletedCapture {
@@ -275,7 +275,7 @@ func (d *DB) scan(ctx context.Context, lower, upper string, emit func(*index.Cap
 }
 
 // CapturesByID visits every occurrence, including duplicate IDs in one file.
-func (d *DB) CapturesByID(ctx context.Context, id string, emit func(*index.Capture) error) error {
+func (d *DB) CapturesByID(ctx context.Context, id string, emit func(*cdx.Capture) error) error {
 	ctx, done, e := d.operation(ctx)
 	if e != nil {
 		return e
@@ -286,7 +286,7 @@ func (d *DB) CapturesByID(ctx context.Context, id string, emit func(*index.Captu
 	return d.scanCaptureRefs(ctx, "i/"+identity(id)+"/", emit)
 }
 
-func (d *DB) scanCaptureRefs(ctx context.Context, prefix string, emit func(*index.Capture) error) error {
+func (d *DB) scanCaptureRefs(ctx context.Context, prefix string, emit func(*cdx.Capture) error) error {
 	return d.kv.Scan(ctx, prefix, prefix+"\xff", func(_ string, ref []byte) error {
 		b, err := d.kv.Get(ctx, string(ref))
 		if err != nil {
@@ -309,7 +309,7 @@ func (d *DB) scanCaptureRefs(ctx context.Context, prefix string, emit func(*inde
 
 // currentIDCapture checks committed overlays while their old ID keys await cleanup.
 // The caller holds the visibility read lock.
-func (d *DB) currentIDCapture(ctx context.Context, c *index.Capture) (bool, error) {
+func (d *DB) currentIDCapture(ctx context.Context, c *cdx.Capture) (bool, error) {
 	ok, err := d.visible(ctx, c)
 	if !ok || err != nil {
 		return false, err
@@ -329,7 +329,7 @@ func (d *DB) currentIDCapture(ctx context.Context, c *index.Capture) (bool, erro
 }
 
 func (d *DB) StorageRefById(ctx context.Context, id string) (ref string, err error) {
-	err = d.CapturesByID(ctx, id, func(c *index.Capture) error {
+	err = d.CapturesByID(ctx, id, func(c *cdx.Capture) error {
 		if ref != "" && ref != c.GetRef() {
 			return fmt.Errorf("ambiguous record ID")
 		}
@@ -398,9 +398,9 @@ func (d *DB) finishReset(ctx context.Context) error {
 	}
 }
 
-func queryFromRequest(req index.Request) index.Query {
+func queryFromRequest(req cdx.Request) cdx.Query {
 	key := req.Ssurt()
-	q := index.Query{
+	q := cdx.Query{
 		Key:     key,
 		Match:   "exact",
 		Lower:   key + " ",
@@ -413,27 +413,27 @@ func queryFromRequest(req index.Request) index.Query {
 		q.Upper = ""
 		q.Match = "prefix"
 	}
-	if req.MatchType() == index.MatchTypeVerbatim {
+	if req.MatchType() == cdx.MatchTypeVerbatim {
 		q.PreferArchivedSpelling(req.OriginalURI())
 	}
 	switch req.MatchType() {
-	case index.MatchTypePrefix:
+	case cdx.MatchTypePrefix:
 		q.Match = "prefix"
 		q.Lower = key
 		q.Upper = key + "\xff"
-	case index.MatchTypeHost:
+	case cdx.MatchTypeHost:
 		q.Match = "host"
 		q.Lower = strings.SplitN(key, ")", 2)[0] + ")"
 		q.Upper = q.Lower + "\xff"
-	case index.MatchTypeDomain:
+	case cdx.MatchTypeDomain:
 		q.Match = "domain"
 		q.Lower = strings.SplitN(key, ")", 2)[0]
 		q.Upper = q.Lower + "\xff"
 	}
 	switch req.Sort() {
-	case index.SortDesc:
+	case cdx.SortDesc:
 		q.Order = "reverse"
-	case index.SortClosest:
+	case cdx.SortClosest:
 		q.Order = "closest"
 	}
 	return q
