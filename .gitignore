@@ -18,6 +18,7 @@ warchaeology
 # vendor/
 /.idea/
 /.vscode/
+/.codex/
 
 /dist/
 
