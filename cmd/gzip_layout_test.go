@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -31,6 +32,32 @@ func gzipFixture(t *testing.T, members ...[]byte) string {
 func TestRejectSharedGzipMembers(t *testing.T) {
 	a, b := resourceBytes(1), resourceBytes(2)
 	src := gzipFixture(t, append(a, b...))
+	for _, verify := range []bool{false, true} {
+		flag := fmt.Sprintf("--verify-payloads=%t", verify)
+		out := t.TempDir()
+		if _, err := commandOutput(t, "redupe", src, flag, "--output-dir", out); !errors.Is(err, gowarc.ErrGzipMemberTrailingData) {
+			t.Fatalf("redupe: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(out, "2022")); !os.IsNotExist(err) {
+			t.Fatalf("incomplete period published: %v", err)
+		}
+		reportPath := filepath.Join(t.TempDir(), "audit.json")
+		err := executeCaptureCommand(t, "audit", filepath.Dir(src), flag, "--report", reportPath)
+		report, readErr := os.ReadFile(reportPath)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if err == nil || !bytes.Contains(report, []byte(`"scanComplete":false`)) {
+			t.Fatalf("audit: %s %v", report, err)
+		}
+		dest := filepath.Join(t.TempDir(), "recovered")
+		if _, err := commandOutput(t, "recover", filepath.Dir(src), flag, "--output-dir", dest); err == nil {
+			t.Fatal("recovery accepted shared member")
+		}
+		if _, err := os.Stat(dest); !os.IsNotExist(err) {
+			t.Fatalf("recovery published: %v", err)
+		}
+	}
 	for _, args := range [][]string{{"ls", "--force", "--lenient"}, {"validate"}, {"cat"}, {"index", "--index-file", filepath.Join(t.TempDir(), "test.cdxj")}, {"dedup", "--output-dir", t.TempDir(), "--index-dir", t.TempDir()}} {
 		if _, err := commandOutput(t, append(args, src)...); !errors.Is(err, gowarc.ErrGzipMemberTrailingData) {
 			t.Fatalf("%v: %v", args, err)
@@ -164,7 +191,7 @@ func TestSequentialGzipSelectionStopsBeforeBadTrailer(t *testing.T) {
 }
 
 func TestSequentialGzipScope(t *testing.T) {
-	for _, name := range []string{"index", "dedup", "redupe", "audit", "serve", "convert arc", "convert nedlib"} {
+	for _, name := range []string{"index", "dedup", "redupe", "audit", "recover", "serve", "convert arc", "convert nedlib"} {
 		cmd, _, err := NewWarcCommand().Find(strings.Fields(name))
 		if err != nil || cmd.Flags().Lookup("sequential-gzip") != nil {
 			t.Fatalf("%s: %v", name, err)

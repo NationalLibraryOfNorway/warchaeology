@@ -3,7 +3,7 @@ title: "warc audit"
 ---
 ## warc audit
 
-Verify revisit references and payloads across a local WARC collection
+Check revisit targets, optionally verifying payloads and comparing originals
 
 ```
 warc audit COLLECTION [flags]
@@ -12,11 +12,13 @@ warc audit COLLECTION [flags]
 ### Options
 
 ```
-  -h, --help[=true|false]             help for audit
-      --originals string              directory containing original captures
-      --recovery-source stringArray   backup WARC directory (repeatable)
-      --repair-to string              stage verified repairs in a new directory
-      --report string                 new JSON report file (default stdout)
+  -c, --concurrency int                number of input files to scan in parallel for reference checks (default 4)
+  -h, --help[=true|false]              help for audit
+      --originals string               directory containing original captures
+      --recovery-source stringArray    backup WARC directory (repeatable)
+      --repair-to string               deprecated: use warc recover --output-dir
+      --report string                  new JSON report file (default stdout)
+      --verify-payloads[=true|false]   verify payloads and include detailed audit findings
 ```
 
 ### Options inherited from parent commands

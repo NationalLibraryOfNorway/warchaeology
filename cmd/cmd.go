@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/audit"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/cat"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/console"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert"
@@ -20,6 +21,7 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/index"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/ls"
+	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/recover"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/redupe"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/serve"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/validate"
@@ -39,8 +41,8 @@ func NewWarcCommand() *cobra.Command {
 		Use:   "warc",
 		Short: "A tool for handling warc files",
 		Long: `Validate records with validate, or inspect revisit resolution across a collection with audit.
-Use convert warc to rewrite with different output settings, repair to correct individual records.
-Dedup writes eligible captures as revisits.
+Use convert warc to rewrite with different output settings, repair to correct individual records,
+and recover to stage and verify a recovered collection. Dedup writes eligible captures as revisits.
 Redupe builds independently replayable periods. Preview with redupe --audit and retain work with --index-dir.`,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			err := loadConfig(cmd.Flags())
@@ -84,7 +86,7 @@ Redupe builds independently replayable periods. Preview with redupe --audit and 
 	cmd.AddCommand(validate.NewCmdValidate()) // validate
 	cmd.AddCommand(console.NewCmdConsole())   // console
 	cmd.AddCommand(convert.NewCmdConvert())   // convert
-	cmd.AddCommand(redupe.NewCmdRedupe(), redupe.NewCmdAudit(), convertwarc.NewCmdRepair())
+	cmd.AddCommand(redupe.NewCmdRedupe(), audit.NewCmdAudit(), recover.NewCmdRecover(), convertwarc.NewCmdRepair())
 	cmd.AddCommand(dedup.NewCmdDedup())     // dedup
 	cmd.AddCommand(version.NewCmdVersion()) // version
 
