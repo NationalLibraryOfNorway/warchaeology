@@ -42,33 +42,6 @@ func (u *unmarshaler) Unmarshal(b *bufio.Reader) (gowarc.WarcRecord, int64, []er
 		return nil, offset, nil, fmt.Errorf("could not parse ARC record: %w", err)
 	}
 
-	defer func() {
-		// Discarding 1 byte which makes up the end of record marker (\n)
-		var lf byte = '\n'
-		bb, e := r.Peek(4)
-		if len(bb) == 0 {
-			err = fmt.Errorf("wrong peek: %d, %w", len(bb), e)
-		} else {
-			if len(bb) != 1 || bb[0] != lf || (e != nil && e != io.EOF) {
-				err = fmt.Errorf("wrong peek: %d, %q, %w", len(bb), bb[0], e)
-			}
-			_, _ = r.Discard(1)
-		}
-
-		if isGzip {
-			// Empty gzip reader to ensure gzip checksum is validated
-			b := make([]byte, 10)
-			var err error
-			for err == nil {
-				_, err = u.gz.Read(b)
-				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-					return
-				}
-			}
-			_ = u.gz.Close()
-		}
-	}()
-
 	l, err := r.ReadString('\n')
 	if err != nil {
 		return nil, 0, nil, fmt.Errorf("could not parse ARC record: %w", err)
@@ -80,6 +53,30 @@ func (u *unmarshaler) Unmarshal(b *bufio.Reader) (gowarc.WarcRecord, int64, []er
 		wr, validation, err = u.parseFileHeader(r, l)
 	} else {
 		wr, validation, err = u.parseRecord(r, l)
+	}
+
+	if err == nil {
+		delimiter, readErr := r.ReadByte()
+		switch {
+		case readErr == io.EOF && !isGzip:
+			// Some uncompressed ARCs omit the final delimiter.
+		case readErr != nil:
+			err = fmt.Errorf("could not read ARC record delimiter: %w", readErr)
+		case delimiter != '\n':
+			err = fmt.Errorf("invalid ARC record delimiter %q", delimiter)
+		}
+	}
+	if isGzip {
+		// Drain the member to verify its checksum.
+		extra, trailerErr := io.Copy(io.Discard, r)
+		if err == nil && extra > 0 {
+			err = fmt.Errorf("unexpected %d bytes after ARC record delimiter in gzip member", extra)
+		}
+		err = errors.Join(err, trailerErr, u.gz.Close())
+	}
+	if err != nil && wr != nil {
+		err = errors.Join(err, wr.Close())
+		wr = nil
 	}
 
 	return wr, offset, validation, err
@@ -99,6 +96,10 @@ func (u *unmarshaler) searchNextRecord(b *bufio.Reader) (bool, *bufio.Reader, in
 		var magic []byte
 		magic, err = b.Peek(4)
 		if err != nil {
+			if err == io.EOF && (offset > 0 || len(magic) > 0) {
+				offset += int64(len(magic))
+				err = fmt.Errorf("unrecognized trailing ARC bytes: %w", io.ErrUnexpectedEOF)
+			}
 			return false, nil, offset, err
 		}
 
@@ -110,11 +111,10 @@ func (u *unmarshaler) searchNextRecord(b *bufio.Reader) (bool, *bufio.Reader, in
 				err = u.gz.Reset(b)
 			}
 			if err != nil {
-				if _, err = b.Discard(1); err != nil {
-					return false, nil, offset, err
+				if err == io.EOF {
+					err = io.ErrUnexpectedEOF
 				}
-				offset++
-				continue
+				return false, nil, offset, fmt.Errorf("invalid ARC gzip header: %w", err)
 			}
 			u.gz.Multistream(false)
 			r = bufio.NewReader(u.gz)
@@ -186,6 +186,9 @@ func (u *unmarshaler) parseFileHeader(r *bufio.Reader, l1 string) (gowarc.WarcRe
 	}
 	read += len(l3)
 	remaining := length - int64(read)
+	if remaining < 0 {
+		return nil, nil, errors.New("ARC file header exceeds declared length")
+	}
 
 	rb := gowarc.NewRecordBuilder(gowarc.Metadata, u.opts...)
 	rb.AddWarcHeader(gowarc.WarcTargetURI, url)
@@ -199,12 +202,11 @@ func (u *unmarshaler) parseFileHeader(r *bufio.Reader, l1 string) (gowarc.WarcRe
 		return nil, nil, err
 	}
 
-	c2 := NewLimitedCountingReader(r, remaining)
-	_, err = rb.ReadFrom(c2)
+	n, err := rb.ReadFrom(io.LimitReader(r, remaining))
+	if err == nil && n != remaining {
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
-		if err == io.ErrUnexpectedEOF {
-			err = io.EOF
-		}
 		if closeErr := rb.Close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
@@ -241,12 +243,11 @@ func (u *unmarshaler) parseRecord(r *bufio.Reader, l1 string) (gowarc.WarcRecord
 	rb.AddWarcHeaderInt64(gowarc.ContentLength, length)
 	rb.AddWarcHeader(gowarc.WarcIPAddress, ip)
 
-	c2 := NewLimitedCountingReader(r, length)
-	_, err = rb.ReadFrom(c2)
+	n, err := rb.ReadFrom(io.LimitReader(r, length))
+	if err == nil && n != length {
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
-		if err == io.ErrUnexpectedEOF {
-			err = io.EOF
-		}
 		if closeErr := rb.Close(); closeErr != nil {
 			err = errors.Join(err, closeErr)
 		}
