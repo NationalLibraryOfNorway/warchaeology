@@ -28,12 +28,22 @@ import (
 )
 
 type Options struct {
-	Directory, Prefix               string
+	SkipOverflowScans               bool
+	Directory, Prefix, TempDir      string
 	ReadOnly                        bool
 	MaxBytes                        int64
 	MaxLine, ScanLimit, ResultLimit int
 	UploadTimeout                   time.Duration
 }
+
+func (o Options) QueryOptions(db *cdxstore.DB) cdx.HTTPQueryOptions {
+	query := cdx.HTTPQueryOptions{ScanLimit: o.ScanLimit, ResultLimit: o.ResultLimit}
+	if o.SkipOverflowScans {
+		query.ScanInline = db.ScanInline
+	}
+	return query
+}
+
 type Handler struct {
 	Options
 
@@ -83,6 +93,7 @@ func New(ctx context.Context, o Options, single *cdxstore.DB) (*Handler, error) 
 				Dir:       filepath.Join(o.Directory, e.Name()),
 				ReadOnly:  o.ReadOnly,
 				IndexOnly: true,
+				TempDir:   o.TempDir,
 			})
 			if err != nil {
 				_ = h.Close()
@@ -164,7 +175,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 							_ = os.RemoveAll(dir)
 						}
 					}()
-					db, err = cdxstore.Open(r.Context(), cdxstore.Options{Format: "badger", Dir: dir, IndexOnly: true})
+					db, err = cdxstore.Open(r.Context(), cdxstore.Options{Format: "badger", Dir: dir, TempDir: h.TempDir, IndexOnly: true})
 				}
 				if err != nil {
 					h.mu.Unlock()
@@ -185,7 +196,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case route == cdxRoute && r.Method == http.MethodGet:
-		cdx.CDXHandlerWithLimits(db, h.ScanLimit, h.ResultLimit)(w, r)
+		h.QueryOptions(db).Handler(db)(w, r)
 	case (route == cdxRoute || route == deleteRoute) && r.Method == http.MethodPost:
 		h.upload(w, r, db, route == deleteRoute)
 	case route == "/export" && r.Method == http.MethodGet:

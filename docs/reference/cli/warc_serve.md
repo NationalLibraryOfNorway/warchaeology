@@ -44,6 +44,7 @@ warc serve [FILE/DIR...] [flags]
       --lax-host-parsing[=true|false]           allow lenient host parsing in URL parsing
       --lenient[=true|false]                    minimize validation for faster, more permissive parsing
   -l, --limit int                               maximum number of records to process; ignored when --nth is set
+      --long-url-keys string                    persistent Badger ingestion of URL keys over 60000 bytes: preserve, skip, or error; file exports always preserve keys (default "preserve")
   -m, --mime-type strings                       only process records with these MIME types; repeat the flag or use a comma-separated list
   -n, --nth int                                 process only the n-th record after filtering
   -o, --offset int                              start processing at this byte offset in the input file (default: 0)
@@ -67,6 +68,7 @@ warc serve [FILE/DIR...] [flags]
                                                     200-300    - records with response codes between 200 (inclusive) and 300 (exclusive)
                                                     500-    - response codes from 500 and above
                                                     -400    - all response codes below 400
+      --skip-overflow-scans[=true|false]        use only inline Badger rows for prefix, host and domain CDX queries
       --sort[=true|false]                       sort and deduplicate stdout CDXJ
       --source-file-list string                 path to a file listing input paths, one per line
       --strict[=true|false]                     fail on the first validation error
