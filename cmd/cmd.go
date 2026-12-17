@@ -39,7 +39,8 @@ func NewWarcCommand() *cobra.Command {
 		Use:   "warc",
 		Short: "A tool for handling warc files",
 		Long: `Validate records with validate, or inspect revisit resolution across a collection with audit.
-Use convert warc to rewrite with different output settings and repair to correct individual records.
+Use convert warc to rewrite with different output settings, repair to correct individual records.
+Dedup writes eligible captures as revisits.
 Redupe builds independently replayable periods. Preview with redupe --audit and retain work with --index-dir.`,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			err := loadConfig(cmd.Flags())
@@ -49,6 +50,9 @@ Redupe builds independently replayable periods. Preview with redupe --audit and 
 			// Cobra checks explicit flags. Check effective values from config and environment too.
 			if cmd.Flags().Lookup(flag.StrictValidation) != nil && viper.GetBool(flag.StrictValidation) && viper.GetBool(flag.LenientValidation) {
 				return fmt.Errorf("--strict and --lenient are mutually exclusive")
+			}
+			if cmd.Flags().Lookup(flag.SequentialGzip) != nil && viper.GetBool(flag.SequentialGzip) && viper.GetInt64(flag.Offset) != 0 {
+				return fmt.Errorf("--sequential-gzip is incompatible with a nonzero --offset")
 			}
 			endpoints := viper.GetStringSlice("ftp-endpoints")
 			if input := viper.GetString("input-file"); strings.HasPrefix(strings.ToLower(input), "ftp://") {

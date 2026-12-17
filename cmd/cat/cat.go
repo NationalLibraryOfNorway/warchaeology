@@ -47,6 +47,7 @@ type CatOptions struct {
 	recordNum         int
 	recordCount       int
 	force             bool
+	sequentialGzip    bool
 	compress          bool
 	continueOnError   bool
 	filter            *filter.RecordFilter
@@ -79,6 +80,7 @@ func (f CatFlags) AddFlags(cmd *cobra.Command) {
 	f.FileWalkerFlags.AddFlags(cmd)
 	f.FilterFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
+	f.WarcIteratorFlags.AddSequentialGzip(cmd)
 	f.WarcRecordOptionFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
 
@@ -127,6 +129,7 @@ func (f CatFlags) ToOptions() (*CatOptions, error) {
 		recordCount:       f.WarcIteratorFlags.Limit(),
 		recordNum:         f.WarcIteratorFlags.RecordNum(),
 		force:             f.WarcIteratorFlags.Force(),
+		sequentialGzip:    f.WarcIteratorFlags.SequentialGzip(),
 		filter:            filter,
 		continueOnError:   f.ErrorFlags.ContinueOnError(),
 		compress:          f.Compress(),
@@ -215,7 +218,7 @@ func (o *CatOptions) handleFile(ctx context.Context, fs afero.Fs, path string) (
 	if err != nil {
 		return err
 	}
-	warcFileReader, err := warc.NewReader(f, o.offset, o.force, false, o.warcRecordOptions...)
+	warcFileReader, err := warc.NewReader(f, o.offset, o.force, o.sequentialGzip, o.warcRecordOptions...)
 	if err != nil {
 		return errors.Join(err, f.Close())
 	}

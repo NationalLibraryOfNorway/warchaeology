@@ -34,6 +34,7 @@ type ConvertWarcOptions struct {
 	RecordNum          int
 	RecordCount        int
 	Force              bool
+	SequentialGzip     bool
 	WarcRecordOptions  []gowarc.WarcRecordOption
 	builderOptions     []gowarc.WarcRecordOption
 	readProfile        string
@@ -100,6 +101,7 @@ func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
+	f.WarcIteratorFlags.AddSequentialGzip(cmd)
 }
 
 func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err error) {
@@ -136,6 +138,7 @@ func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err err
 		RecordNum:          f.WarcIteratorFlags.RecordNum(),
 		RecordCount:        f.WarcIteratorFlags.Limit(),
 		Force:              f.WarcIteratorFlags.Force(),
+		SequentialGzip:     f.WarcIteratorFlags.SequentialGzip(),
 		Offset:             f.WarcIteratorFlags.Offset(),
 		OpenInputFileHook:  openInputFileHook,
 		CloseInputFileHook: closeInputFileHook,
@@ -155,6 +158,7 @@ func (f ConvertWarcFlags) ToConvertWarcOptions() (_ *ConvertWarcOptions, err err
 	o.readProfile = fmt.Sprintf("%s;force=%t;repair=%t;offset=%d;nth=%d;limit=%d",
 		f.WarcRecordOptionFlags.ReadProfile(), o.Force, o.Repair, o.Offset, o.RecordNum, o.RecordCount)
 	o.WarcRecordOptions = append(f.RepairFlags.ToWarcRecordOptions(), f.WarcRecordOptionFlags.FullReadOptions()...)
+	o.readProfile += fmt.Sprintf(";sequential-gzip=%t", o.SequentialGzip)
 	o.readProfile += ";tail=" + string(tail)
 	if tail == conversion.Salvage {
 		o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithPartialRecords())
@@ -266,7 +270,7 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 		return nil, err
 	}
 
-	warcFileReader, err := warc.NewReader(file, o.Offset, o.Force, false, o.WarcRecordOptions...)
+	warcFileReader, err := warc.NewReader(file, o.Offset, o.Force, o.SequentialGzip, o.WarcRecordOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create warc file reader: %w", errors.Join(err, file.Close()))
 	}

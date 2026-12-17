@@ -41,6 +41,7 @@ type ValidateOptions struct {
 	recordCount        int
 	offset             int64
 	force              bool
+	sequentialGzip     bool
 	hashFunction       string
 	FileIndex          *index.FileIndex
 	filter             *filter.RecordFilter
@@ -52,16 +53,17 @@ type ValidateOptions struct {
 }
 
 type validationProfile struct {
-	ReadProfile   string
-	Force         bool
-	RecordNumber  int
-	RecordLimit   int
-	Offset        int64
-	HashAlgorithm string
-	ResponseCode  string
-	RecordIDs     []string
-	RecordTypes   []string
-	MIMETypes     []string
+	ReadProfile    string
+	SequentialGzip bool
+	Force          bool
+	RecordNumber   int
+	RecordLimit    int
+	Offset         int64
+	HashAlgorithm  string
+	ResponseCode   string
+	RecordIDs      []string
+	RecordTypes    []string
+	MIMETypes      []string
 }
 
 func NewValidateFlags() ValidateFlags {
@@ -107,6 +109,7 @@ func (f ValidateFlags) AddFlags(cmd *cobra.Command) {
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
+	f.WarcIteratorFlags.AddSequentialGzip(cmd)
 
 	cmd.Flags().String(CalculateHash, "", CalculateHashHelp)
 }
@@ -147,6 +150,7 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 		recordNum:          f.WarcIteratorFlags.RecordNum(),
 		recordCount:        f.WarcIteratorFlags.Limit(),
 		force:              f.WarcIteratorFlags.Force(),
+		sequentialGzip:     f.WarcIteratorFlags.SequentialGzip(),
 		offset:             f.WarcIteratorFlags.Offset(),
 		warcRecordOptions:  f.WarcRecordOptionFlags.FullReadOptions(),
 		openInputFileHook:  openInputFileHook,
@@ -164,16 +168,17 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 			return nil, fmt.Errorf("failed to create file index: %w", err)
 		}
 		profile, err := json.Marshal(validationProfile{
-			ReadProfile:   f.WarcRecordOptionFlags.ReadProfile(),
-			Force:         o.force,
-			RecordNumber:  o.recordNum,
-			RecordLimit:   o.recordCount,
-			Offset:        o.offset,
-			HashAlgorithm: o.hashFunction,
-			ResponseCode:  f.FilterFlags.ResponseCode(),
-			RecordIDs:     f.FilterFlags.RecordId(),
-			RecordTypes:   f.FilterFlags.RecordType(),
-			MIMETypes:     f.FilterFlags.MimeType(),
+			ReadProfile:    f.WarcRecordOptionFlags.ReadProfile(),
+			SequentialGzip: o.sequentialGzip,
+			Force:          o.force,
+			RecordNumber:   o.recordNum,
+			RecordLimit:    o.recordCount,
+			Offset:         o.offset,
+			HashAlgorithm:  o.hashFunction,
+			ResponseCode:   f.FilterFlags.ResponseCode(),
+			RecordIDs:      f.FilterFlags.RecordId(),
+			RecordTypes:    f.FilterFlags.RecordType(),
+			MIMETypes:      f.FilterFlags.MimeType(),
 		})
 		if err != nil {
 			return nil, err
@@ -336,7 +341,7 @@ func (o *ValidateOptions) handleFile(ctx context.Context, fs afero.Fs, path stri
 		result.SetHash(countingReader.Hash())
 	}()
 
-	warcFileReader, err := warc.NewReader(countingReader, o.offset, o.force, false, o.warcRecordOptions...)
+	warcFileReader, err := warc.NewReader(countingReader, o.offset, o.force, o.sequentialGzip, o.warcRecordOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create warc file reader: %w", err)
 	}

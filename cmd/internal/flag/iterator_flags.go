@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	Offset     = "offset"
-	OffsetHelp = `start processing at this byte offset in the input file (default: 0)`
+	SequentialGzip = "sequential-gzip"
+	Offset         = "offset"
+	OffsetHelp     = `start processing at this byte offset in the input file (default: 0)`
 
 	RecordNum     = "nth"
 	RecordNumHelp = `process only the n-th record after filtering`
@@ -52,3 +53,10 @@ func (f WarcIteratorFlags) Limit() int {
 func (f WarcIteratorFlags) Force() bool {
 	return viper.GetBool(Force)
 }
+
+// AddSequentialGzip is only for commands that never persist input offsets.
+func (f WarcIteratorFlags) AddSequentialGzip(cmd *cobra.Command) {
+	cmd.Flags().Bool(SequentialGzip, false, "read gzip members as one decompressed WARC stream (uncompressed positions, incompatible with nonzero --offset). --limit and --nth can skip gzip trailer checks")
+}
+
+func (f WarcIteratorFlags) SequentialGzip() bool { return viper.GetBool(SequentialGzip) }

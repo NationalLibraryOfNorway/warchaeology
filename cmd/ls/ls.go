@@ -41,9 +41,9 @@ The following fields are supported:
 	k - checksum
 	m - document mime type
 	s - http response code
-	S - record size
+	S - record size (uncompressed bytes for --sequential-gzip on gzip input)
 	T - record type
-	V - offset
+	V - offset (uncompressed bytes for --sequential-gzip on gzip input)
 
 A number after the field letter restricts the field length. By adding a + or - sign before the number the field is padded to have the exact length. + is right aligned and - is left aligned.`
 )
@@ -58,6 +58,7 @@ type ListOptions struct {
 	recordNum         int
 	recordCount       int
 	force             bool
+	sequentialGzip    bool
 	concurrency       int
 	continueOnError   bool
 	filter            *filter.RecordFilter
@@ -90,6 +91,7 @@ func (f ListFlags) AddFlags(cmd *cobra.Command) {
 	f.FileWalkerFlags.AddFlags(cmd)
 	f.FilterFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
+	f.WarcIteratorFlags.AddSequentialGzip(cmd)
 	f.WarcRecordOptionFlags.AddFlags(cmd)
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
@@ -147,6 +149,7 @@ func (f ListFlags) ToListOptions() (*ListOptions, error) {
 		recordNum:         f.WarcIteratorFlags.RecordNum(),
 		recordCount:       f.WarcIteratorFlags.Limit(),
 		force:             f.WarcIteratorFlags.Force(),
+		sequentialGzip:    f.WarcIteratorFlags.SequentialGzip(),
 		concurrency:       f.ConcurrencyFlags.Concurrency(),
 		filter:            filter,
 		continueOnError:   f.ErrorFlags.ContinueOnError(),
@@ -221,7 +224,7 @@ func (o *ListOptions) handleFile(ctx context.Context, fs afero.Fs, path string) 
 	if err != nil {
 		return err
 	}
-	warcFileReader, err := warc.NewReader(f, o.offset, o.force, false, o.warcRecordOptions...)
+	warcFileReader, err := warc.NewReader(f, o.offset, o.force, o.sequentialGzip, o.warcRecordOptions...)
 	if err != nil {
 		return errors.Join(err, f.Close())
 	}
