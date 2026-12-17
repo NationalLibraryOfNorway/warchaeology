@@ -39,10 +39,10 @@ func (f IndexFlags) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().String("fulltext-dir", "", "Bleve index directory (default: fulltext subdirectory of the index database)")
 	cmd.Flags().String("long-url-keys", "preserve", "persistent Badger ingestion of URL keys over 60000 bytes: preserve, skip, or error; file exports always preserve keys")
 	cmd.Flags().String("wacz-index", "auto", "WACZ indexing: auto imports embedded indexes; warc indexes contained WARCs")
-	cmd.Flags().String("index-format", "cdxj", "cdxj, cdxpb or badger")
+	cmd.Flags().String("index-format", "cdxj", "cdxj, cdx11, cdx14, cdxpb or badger")
 	cmd.Flags().String(flag.IndexFile, "-", "index export filename or - for stdout")
 	cmd.Flags().String("index-tmp-dir", "", "temporary sort directory")
-	cmd.Flags().Bool("sort", false, "sort and deduplicate stdout CDXJ")
+	cmd.Flags().Bool("sort", false, "sort and deduplicate text index output on stdout")
 	cmd.Flags().String("dir-root", "", "export filenames relative to this directory")
 	cmd.Flags().Bool("post-append", false, "include paired request method and body in capture keys")
 }

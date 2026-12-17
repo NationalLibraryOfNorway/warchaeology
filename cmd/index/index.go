@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -38,7 +39,7 @@ func NewCmdIndex() *cobra.Command {
 	flags := NewIndexFlags()
 	cmd := &cobra.Command{
 		Use:               "index FILE/DIR...",
-		Short:             "Index WARC captures",
+		Short:             "Index archives or convert capture indexes",
 		ValidArgsFunction: flag.SuffixCompletionFn,
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			o, err := flags.ToOptions()
@@ -48,7 +49,7 @@ func NewCmdIndex() *cobra.Command {
 			defer func() { err = errors.Join(err, o.Close()) }()
 			o.pywb = viper.GetBool("pywb")
 			if o.format == badgerFormat && flag.Explicit(cmd, flag.IndexFile) {
-				return errors.New("index-file requires index-format cdxj or cdxpb")
+				return errors.New("index-file requires a file output format")
 			}
 			if o.format != badgerFormat {
 				for _, name := range []string{flag.IndexDir, "badger-database"} {
@@ -70,7 +71,7 @@ func NewCmdIndex() *cobra.Command {
 		},
 	}
 	flags.AddFlags(cmd)
-	cmd.Flags().Bool("pywb", false, "resolve revisit payload locations for offline pywb CDXJ replay")
+	cmd.Flags().Bool("pywb", false, "resolve revisit payload locations for offline pywb replay (CDXJ or CDX14)")
 	cmd.AddCommand(reset.NewCmdReset())
 	cmd.AddCommand(newCmdHydrate())
 	addMaintenanceCommands(cmd)
@@ -121,6 +122,11 @@ func (o *IndexOptions) Complete(cmd *cobra.Command, args []string) error {
 	}
 	for _, name := range []string{"id", "record-type", "mime-type", "response-code", "offset", "nth", "limit", flag.StrictValidation, flag.LenientValidation, flag.LaxHostParsing, "force", "post-append"} {
 		if flag.Explicit(cmd, name) {
+			for _, path := range o.Paths {
+				if cdx.IsIndexFile(path) {
+					return fmt.Errorf("--%s requires WARC or WACZ input", name)
+				}
+			}
 			o.WaczIndex = waczRawIndex
 			break
 		}
@@ -150,8 +156,8 @@ func (o *IndexOptions) Validate() error {
 	if o.Fulltext && o.format != badgerFormat {
 		return errors.New("fulltext requires index-format badger")
 	}
-	if o.pywb && o.format != "cdxj" {
-		return errors.New("pywb requires index-format cdxj")
+	if o.pywb && o.format != "cdxj" && o.format != "cdx14" {
+		return errors.New("pywb requires index-format cdxj or cdx14")
 	}
 	if len(o.Paths) == 0 && !o.Fulltext {
 		return errors.New("missing file or directory name")
@@ -180,6 +186,22 @@ func (o *IndexOptions) Close() error {
 }
 
 func (o *IndexOptions) Run(ctx context.Context) error {
+	var flatInputs int
+	for _, path := range o.Paths {
+		if cdx.IsIndexFile(path) {
+			flatInputs++
+		}
+	}
+	if flatInputs > 0 {
+		if o.pywb || o.Fulltext {
+			return errors.New("pywb resolution and fulltext require archive inputs")
+		}
+		if o.format == badgerFormat && flatInputs != len(o.Paths) {
+			return errors.New("import standalone indexes into a separate index-only catalogue")
+		}
+		o.database.IndexOnly = true
+		o.FileWalker.ExplicitFile = cdx.IsIndexFile
+	}
 	if o.Sink == nil {
 		if o.format != badgerFormat && o.output != "-" && o.output != "" {
 			if err := o.FileWalker.CheckOutputPaths(ctx, o.Paths, o.output); err != nil {
@@ -274,7 +296,7 @@ func (o *IndexOptions) Run(ctx context.Context) error {
 func (o *IndexOptions) openSink(ctx context.Context) error {
 	var err error
 	switch o.format {
-	case "cdxj":
+	case "cdxj", "cdx14":
 		if o.pywb {
 			o.pywbDir, err = os.MkdirTemp(o.tmpDir, "warc-pywb-*")
 			if err != nil {
@@ -284,7 +306,7 @@ func (o *IndexOptions) openSink(ctx context.Context) error {
 			break
 		}
 		fallthrough
-	case "cdxpb":
+	case "cdxpb", "cdx11":
 		o.Sink, err = cdx.NewOutput(o.stdout, o.output, o.format, o.tmpDir, o.sort)
 	case badgerFormat:
 		o.Sink, err = cdxstore.Open(ctx, o.database)
@@ -304,6 +326,9 @@ type stagedFile struct {
 }
 
 func (o *IndexOptions) indexInput(ctx context.Context, fs afero.Fs, path string) (err error) {
+	if cdx.IsIndexFile(path) {
+		return o.importIndex(ctx, fs, path)
+	}
 	var stage *stagedFile
 	if db, ok := o.Sink.(*cdxstore.DB); ok {
 		stage = &stagedFile{db: db}
@@ -320,6 +345,29 @@ func (o *IndexOptions) indexInput(ctx context.Context, fs afero.Fs, path string)
 		return stage.db.FinishFileVersion(stage.ctx, stage.source, stage.version, stage.container)
 	}
 	return err
+}
+
+func (o *IndexOptions) importIndex(ctx context.Context, fs afero.Fs, path string) error {
+	readInput := func(consume func(io.Reader) error) error {
+		_, err := filewalker.PrePostHookContext(ctx, fs, path, o.OpenInputFileHook, o.CloseInputFileHook, func(fs afero.Fs, p string) (result stat.Result, err error) {
+			result = stat.NewResult(p)
+			f, err := fs.Open(p)
+			if err != nil {
+				return result, err
+			}
+			defer func() { err = errors.Join(err, f.Close()) }()
+			return result, cdx.ReadIndex(p, f, consume)
+		})
+		return err
+	}
+	if db, ok := o.Sink.(*cdxstore.DB); ok {
+		report := longKeyReport{source: path, position: "line", policy: o.LongURLKeys}
+		defer report.summary()
+		return db.ImportIndex(ctx, readInput, report.check)
+	}
+	return readInput(func(r io.Reader) error {
+		return cdx.WalkIndex(ctx, r, func(c *cdx.Capture) error { return o.Sink.WriteCapture(ctx, c) })
+	})
 }
 
 func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string, stage *stagedFile) (result stat.Result, err error) {
@@ -405,10 +453,13 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		if !selected && !keepDonor {
 			return nil
 		}
-		if o.pywb && selected {
-			// Mark rows for export in the scratch catalogue. Unselected
-			// response and revisit records still participate in donor lookup.
-			c.ExtraJson = []byte("{}")
+		if o.pywb {
+			// An extension object marks rows selected for export in the scratch catalogue.
+			if !selected {
+				c.ExtraJson = nil
+			} else if len(c.ExtraJson) == 0 {
+				c.ExtraJson = []byte("{}")
+			}
 		}
 		if skip, err := report.check(c.GetSsu(), c.GetOffset()); skip || err != nil {
 			return err
@@ -544,6 +595,21 @@ func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source
 	c, err = cdx.NewCapture(rec, source, filename)
 	if err != nil {
 		return
+	}
+	if c.GetHsc() >= 300 && c.GetHsc() < 400 && (cdx.IsLegacy(o.format) || o.format == badgerFormat) {
+		var location string
+		if response, ok := rec.WarcRecord.Block().(gowarc.HttpResponseBlock); ok {
+			location = response.HttpHeader().Get("Location")
+		} else if rec.WarcRecord.Type() == gowarc.Revisit {
+			_, header := cdx.RevisitResponse(rec.WarcRecord)
+			location = header.Get("Location")
+		}
+		if location != "" {
+			c.ExtraJson, err = json.Marshal(map[string]string{"redirect": location})
+			if err != nil {
+				return
+			}
+		}
 	}
 	if o.Filter != nil {
 		accept = accept && o.Filter.AcceptCapture(rec.WarcRecord, c.GetMct(), int(c.GetHsc()))

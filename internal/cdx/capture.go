@@ -109,13 +109,19 @@ func NewCapture(rec gowarc.Record, source, filename string) (*Capture, error) {
 
 // RevisitStatus returns zero for a revisit without parseable HTTP headers.
 func RevisitStatus(record gowarc.WarcRecord) int32 {
+	status, _ := RevisitResponse(record)
+	return status
+}
+
+// RevisitResponse reads the stored HTTP status and headers from a revisit.
+func RevisitResponse(record gowarc.WarcRecord) (int32, http.Header) {
 	if r, err := record.Block().RawBytes(); err == nil {
 		if response, err := http.ReadResponse(bufio.NewReader(r), nil); err == nil {
 			_ = response.Body.Close()
-			return int32(response.StatusCode)
+			return int32(response.StatusCode), response.Header
 		}
 	}
-	return 0
+	return 0, nil
 }
 
 func MediaType(contentType string) string {
@@ -146,6 +152,9 @@ func Properties(c *Capture) (map[string]any, error) {
 		m["digest"] = c.GetDig()
 	}
 	m["length"] = strconv.FormatInt(c.GetRle(), 10)
+	if c.GetRle() < 0 {
+		m["length"] = "-"
+	}
 	m["offset"] = strconv.FormatInt(c.GetOffset(), 10)
 	m["filename"] = c.GetFilename()
 	if c.GetMethod() != "" {

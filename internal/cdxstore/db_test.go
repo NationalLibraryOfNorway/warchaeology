@@ -525,3 +525,60 @@ func TestLegacyInlineAndOverflowCoexist(t *testing.T) {
 		t.Fatalf("legacy replacement count %d, %v", n, err)
 	}
 }
+
+func TestReportUnknownLengths(t *testing.T) {
+	db, err := Open(t.Context(), Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder index.RowDecoder
+	for i, length := range []string{"-", "0", "12"} {
+		row := fmt.Sprintf("org,example)/ 20250101000000 https://example.org/ text/plain 200 - - - %s %d a.warc", length, i)
+		c, err := decoder.Decode([]byte(row), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Source = fmt.Sprintf("file-%d", i)
+		c.Ref = c.Source
+		ctx, err := db.BeginFile(t.Context(), c.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.FinishFile(ctx, c.Source, 12, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			continue
+		}
+		req, err := api.Parse(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := db.CreateReport(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for report.GetStatus() != schema.Report_COMPLETED {
+			if report.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+				t.Fatal(report)
+			}
+			time.Sleep(time.Millisecond)
+			report, err = db.GetReport(t.Context(), report.GetId())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := uint64(0)
+		if i == 2 {
+			want = 12
+		}
+		if data := report.GetData(); data.GetNrOfRecords() != uint64(i+1) || data.GetRecordLength() != want {
+			t.Errorf("report for %d captures: %v", i+1, data)
+		}
+	}
+}

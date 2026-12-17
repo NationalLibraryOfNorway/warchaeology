@@ -29,6 +29,7 @@ type FileWalker struct {
 	Recursive      bool
 	FollowSymlinks bool
 	Suffixes       []string
+	ExplicitFile   func(string) bool // Additional files accepted when explicitly named.
 	Fs             afero.Fs
 	processedPaths StringSet
 	closers        []io.Closer
@@ -182,6 +183,18 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 			return nil
 		}
 
+		// Retain the explicitly supplied index name for suffix and format detection.
+		explicit := root == path && !mounted && fw.ExplicitFile != nil && fw.ExplicitFile(path)
+		if explicit && fw.FollowSymlinks && info.Mode()&fs.ModeSymlink != 0 {
+			target, err := currentFs.Stat(path)
+			if err != nil {
+				return walkFn(currentFs, path, err)
+			}
+			if target.Mode().IsRegular() {
+				info = target
+			}
+		}
+
 		// handle symlink
 		if !info.Mode().IsRegular() {
 			if !fw.FollowSymlinks {
@@ -233,7 +246,7 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 		}
 
 		// filter files by suffix
-		if !fw.HasSuffix(path) {
+		if !fw.HasSuffix(path) && !explicit {
 			return nil
 		}
 		// skip already processed files

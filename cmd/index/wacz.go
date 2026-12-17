@@ -110,7 +110,7 @@ func (o *IndexOptions) indexWACZ(ctx context.Context, fs afero.Fs, name string, 
 		return err
 	}
 	digest := sha256.New()
-	_, _ = fmt.Fprintf(digest, "wacz-11/%d/%d/%s", version.Size, version.Modified.UnixNano(), o.WaczIndex)
+	_, _ = fmt.Fprintf(digest, "wacz-12/%d/%d/%s", version.Size, version.Modified.UnixNano(), o.WaczIndex)
 	if outer != nil {
 		_, _ = fmt.Fprintf(digest, "/%d/%d", outer.Size, outer.Modified.UnixNano())
 	}

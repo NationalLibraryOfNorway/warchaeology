@@ -182,3 +182,50 @@ func TestCollectionOverflowSortDirectory(t *testing.T) {
 	}
 
 }
+
+func TestLegacyUploadQueryAndDelete(t *testing.T) {
+	h, err := New(t.Context(), Options{Directory: t.TempDir()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, h)
+	req := func(method, path, body string) string {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return w.Body.String()
+	}
+	req("PUT", "/collections/test", "")
+	row := "producer-key 20250102030405 https://example.org/ text/html 200 - - - 40 2 test.warc"
+	req("POST", "/collections/test/cdx", row+" 77 8 donor.warc")
+	got := req("GET", "/collections/test/cdx?url=https://example.org/&output=cdx14", "")
+	if !strings.HasPrefix(got, "org,example)/ ") || !strings.HasSuffix(got, " 77 8 donor.warc\n") {
+		t.Fatal(got)
+	}
+	req("POST", "/collections/test/delete", cdx.CDX11Legend+"\n"+row)
+	if got := req("GET", "/collections/test/cdx?url=https://example.org/", ""); got != "" {
+		t.Fatal(got)
+	}
+	for _, format := range []string{"cdx11", "cdx14"} {
+		for _, method := range []string{"POST", "PUT"} {
+			const base = "/collections/test/cdx?url=https://example.org/?x=1"
+			query := base + "&method=" + method + "&requestBody=x%3D1%26y%3D2&output=" + format
+			req("POST", "/collections/test/cdx", `unused 20250102030405 {"url":"https://example.org/?x=1","method":"`+method+`","requestBody":"x=1&y=2","offset":"2","length":"40","filename":"test.warc"}`)
+			export := req("GET", query, "")
+			if export == "" {
+				t.Fatal("missing capture", query)
+			}
+			req("POST", "/collections/test/delete", export)
+			if got := req("GET", query, ""); got != "" {
+				t.Fatal("legacy delete missed capture", got)
+			}
+			req("POST", "/collections/test/cdx", export)
+			if got := req("GET", query, ""); got != export {
+				t.Fatal("legacy upload changed identity", got)
+			}
+			req("POST", "/collections/test/delete", export)
+		}
+	}
+}

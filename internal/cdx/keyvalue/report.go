@@ -240,7 +240,9 @@ func (r ReportGenerator) Generate(ctx context.Context, req index.Request) (*sche
 			reportData.CountByScheme[scheme]++
 			reportData.ContentLength += uint64(cdx.GetCle())
 			reportData.PayloadLength += uint64(cdx.GetPle())
-			reportData.RecordLength += uint64(cdx.GetRle())
+			if length := cdx.GetRle(); length >= 0 {
+				reportData.RecordLength += uint64(length)
+			}
 		}
 	}()
 

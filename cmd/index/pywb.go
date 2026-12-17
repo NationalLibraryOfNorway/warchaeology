@@ -16,7 +16,7 @@ import (
 )
 
 func (o *IndexOptions) exportPywb(ctx context.Context, db *cdxstore.DB) (err error) {
-	out, err := cdx.NewOutput(o.stdout, o.output, "cdxj", o.tmpDir, true)
+	out, err := cdx.NewOutput(o.stdout, o.output, o.format, o.tmpDir, true)
 	if err != nil {
 		return err
 	}
@@ -42,7 +42,6 @@ func (o *IndexOptions) exportPywb(ctx context.Context, db *cdxstore.DB) (err err
 		if err := register(c); err != nil {
 			return err
 		}
-		c.ExtraJson = nil
 		// pywb replays redirect revisits using their own HTTP headers.
 		if c.GetSrt() == "revisit" && (c.GetHsc() < 300 || c.GetHsc() >= 400) {
 			donor, err := records.RevisitDonor(ctx, c)

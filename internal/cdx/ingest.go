@@ -124,6 +124,7 @@ func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
 		required bool
 	}{{"url", &c.Uri, true}, {"filename", &c.Filename, true}, {"mime", &c.Mct, false}, {"digest", &c.Dig, false}, {"method", &c.Method, false}, {"requestBody", &c.RequestBody, false}} {
 		if replay && (f.k == "method" || f.k == "requestBody") {
+			*f.p, _ = m[f.k].(string)
 			continue
 		}
 		if *f.p, err = text(f.k, f.required); err != nil {
@@ -154,10 +155,13 @@ func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
 	if c.Offset, err = integer("offset", true); err != nil {
 		return nil, err
 	}
-	if c.Rle, err = integer("length", true); err != nil {
+	if m["length"] == "-" {
+		c.Rle = -1
+		delete(m, "length")
+	} else if c.Rle, err = integer("length", true); err != nil {
 		return nil, err
 	}
-	if replay && m["status"] == "-" {
+	if m["status"] == "-" {
 		delete(m, "status")
 	}
 	status, err := integer("status", false)
@@ -183,7 +187,7 @@ func parseCaptureLine(line []byte, retainKey, replay bool) (*Capture, error) {
 		return nil, fmt.Errorf("invalid filename")
 	}
 	if replay {
-		c.ExtraJson = parts[2]
+		c.ExtraJson = bytes.Clone(parts[2])
 	} else if len(m) > 0 {
 		c.ExtraJson, err = json.Marshal(m, json.Deterministic(true))
 	}

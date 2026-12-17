@@ -1613,3 +1613,242 @@ func TestSkippedLongKeyStopsAtSelectedRecord(t *testing.T) {
 		})
 	}
 }
+func TestStandaloneIndexConversionAndImport(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.cdxj")
+	row := `post-key 20250102030405 {"url":"https://example.org/","method":"POST","requestBody":"q=1","length":40,"offset":2,"filename":"test.warc","orig.length":77,"orig.offset":8,"orig.filename":"donor.warc","extension":"private"}`
+	if err := os.WriteFile(input, []byte(row+"\n"+row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked.cdxj")
+	if err := os.Symlink(input, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"cdx11", "cdx14"} {
+		out := filepath.Join(dir, format+".cdx.gz")
+		if err := executeCaptureCommand(t, "index", "--symlinks", "--index-format", format, "--index-file", out, link); err != nil {
+			t.Fatal(err)
+		}
+		back := filepath.Join(dir, "converted.cdxj")
+		if err := executeCaptureCommand(t, "index", "--index-file", back, out); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(back)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.HasPrefix(data, []byte("post-key ")) || bytes.Count(data, []byte("\n")) != 1 || bytes.Contains(data, []byte("private")) || bytes.Contains(data, []byte("donor.warc")) != (format == "cdx14") {
+			t.Fatalf("%s: %s", format, data)
+		}
+		dbDir := filepath.Join(dir, format+"-db")
+		if err := executeCaptureCommand(t, "index", "--index-format", "badger", "--index-dir", dbDir, out); err != nil {
+			t.Fatal(err)
+		}
+		db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: dbDir, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var exported bytes.Buffer
+		err = db.Export(t.Context(), &exported)
+		testcheck.Close(t, db)
+		if err != nil || !db.IndexOnly() || !strings.Contains(exported.String(), "test.warc") {
+			t.Fatal(exported.String(), err)
+		}
+	}
+	target := filepath.Join(dir, "cdx11.cdx.gz")
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, []byte(row+"\nmalformed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = executeCaptureCommand(t, "index", "--index-format", "cdx11", "--index-file", target, input)
+	if err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(target)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("previous output lost", err)
+	}
+	if err := executeCaptureCommand(t, "index", "--index-file", input, input); err == nil || !strings.Contains(err.Error(), "aliases") {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyIndexFromArchives(t *testing.T) {
+	dir := t.TempDir()
+	raw := resourceBytes(1)
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{{"capture.warc", raw}, {"capture.wacz", zipWithMembers(t, map[string][]byte{"archive/capture.warc": raw})}} {
+		path := filepath.Join(dir, tc.name)
+		if err := os.WriteFile(path, tc.data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, "out.cdx")
+		if err := executeCaptureCommand(t, "index", "--index-format", "cdx14", "--index-file", out, path); err != nil {
+			t.Fatal(err)
+		}
+		row, err := os.ReadFile(out)
+		cols := strings.Fields(string(row))
+		if err != nil || len(cols) != 14 || !strings.HasSuffix(cols[10], "capture.warc") {
+			t.Fatal(string(row), err)
+		}
+	}
+}
+
+func TestLegacyRedirectRevisit(t *testing.T) {
+	d := t.TempDir()
+	input := filepath.Join(d, "in.warc")
+	block := "HTTP/1.1 302 Found\r\nLocation: https://example.org/new\r\n\r\n"
+	raw := fmt.Sprintf("WARC/1.1\r\nWARC-Type: revisit\r\nWARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-000000000000>\r\nWARC-Date: 2022-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/\r\nWARC-Profile: http://netpreserve.org/warc/1.1/revisit/identical-payload-digest\r\nWARC-Payload-Digest: sha1:VL2MMHO4YXUKFWV63YHTWSBM3GXKSQ2N\r\nWARC-Refers-To-Target-URI: https://example.org/original\r\nWARC-Refers-To-Date: 2021-01-01T00:00:00Z\r\nContent-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", len(block), block)
+	if e := os.WriteFile(input, []byte(raw), 0600); e != nil {
+		t.Fatal(e)
+	}
+
+	out := filepath.Join(d, "red.cdx")
+	if e := executeCaptureCommand(t, "index", "--index-format", "cdx14", "--index-file", out, input); e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(out)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(string(b), "https://example.org/new") {
+		t.Fatal(string(b))
+	}
+}
+
+func TestStandaloneImportCloseHookControlsPublication(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(t.TempDir(), "input.cdx")
+	const row = "producer-key 20250102030405 https://example.org/ text/html 200 - - - 40 2 test.warc"
+	if err := os.WriteFile(input, []byte(row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"index", "--index-format", "badger", "--index-dir", dir, input}
+	err := executeCaptureCommand(t, append(args, "--close-input-file-hook", rejectingHook(t))...)
+	if err == nil || !strings.Contains(err.Error(), hookRejection) {
+		t.Fatalf("expected rejecting hook: %v", err)
+	}
+	export := func() string {
+		t.Helper()
+		db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: dir, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer testcheck.Close(t, db)
+		var buf bytes.Buffer
+		if err := db.Export(t.Context(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	if got := export(); got != "" {
+		t.Fatalf("published rejected import: %s", got)
+	}
+	if err := executeCaptureCommand(t, args...); err != nil {
+		t.Fatal(err)
+	}
+	if got := export(); !strings.Contains(got, "test.warc") {
+		t.Fatalf("missing capture on retry: %s", got)
+	}
+}
+
+func TestStandaloneImportWideRows(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "wide.cdx")
+	url := "https://example.org/" + strings.Repeat("x", 600000)
+	const fields = " text/html 200 - - - 40 2 test.warc\n"
+	row := url + " 20250102030405 " + url + fields
+	row += "small 20250102030405 https://example.org/small" + fields
+	if err := os.WriteFile(input, []byte(row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		policy string
+		want   int
+	}{{"preserve", 2}, {"skip", 1}, {"error", 0}} {
+		t.Run(tc.policy, func(t *testing.T) {
+			dir := t.TempDir()
+			err := executeCaptureCommand(t, "index", "--index-format", "badger", "--index-dir", dir, "--long-url-keys", tc.policy, input)
+			if tc.policy == "error" {
+				if err == nil || !strings.Contains(err.Error(), "URL key exceeds") {
+					t.Fatalf("expected key policy error: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: dir, ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testcheck.Close(t, db)
+			count := 0
+			err = db.Scan(t.Context(), "", "", func(*cdx.Capture) error { count++; return nil })
+			if err != nil || count != tc.want {
+				t.Fatalf("got %d rows, want %d: %v", count, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestLegacyRequestConversion(t *testing.T) {
+	for _, format := range []string{"cdx11", "cdx14"} {
+		t.Run(format, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "in.cdx"), filepath.Join(dir, "out.cdxj")
+			var rows strings.Builder
+			for i, method := range []string{"post", "put", "get"} {
+				url := "https://example.org/"
+				key := "org,example)/?__wb_method=" + method + "&x=1"
+				if method == "get" {
+					url += "?__wb_method=post"
+					key = "org,example)/?__wb_method=post"
+				}
+				fmt.Fprintf(&rows, "%s 20220101000000 %s text/plain 200 - - - 12 %d a.warc", key, url, i)
+				if format == "cdx14" {
+					rows.WriteString(" 3 4 donor.warc")
+				}
+				rows.WriteByte('\n')
+			}
+			if err := os.WriteFile(src, []byte(rows.String()), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, "index", "--index-file", dst, src); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			importRows := func(input string) string {
+				db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: t.TempDir(), IndexOnly: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testcheck.Close(t, db)
+				if _, err := db.Upload(t.Context(), strings.NewReader(input), cdxstore.UploadOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				var out strings.Builder
+				if err := db.Export(t.Context(), &out); err != nil {
+					t.Fatal(err)
+				}
+				return out.String()
+			}
+			want := importRows(rows.String())
+			if got := importRows(string(data)); got != want || strings.Count(got, `"requestBody":"x=1"`) != 2 || strings.Count(got, `"method"`) != 2 || (format == "cdx14" && strings.Count(got, "donor.warc") != 3) {
+				t.Fatalf("converted import:\n%s\ndirect import:\n%s", got, want)
+			}
+			invalid := rows.String() + strings.Replace(strings.Split(rows.String(), "\n")[0], "&x=1", "&__wb_method=put", 1)
+			if err := os.WriteFile(src, []byte(invalid), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, "index", "--index-file", filepath.Join(dir, "bad.cdxj"), src); err == nil || !strings.Contains(err.Error(), "line 4") {
+				t.Fatalf("ambiguous marker: %v", err)
+			}
+		})
+	}
+}

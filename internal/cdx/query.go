@@ -168,7 +168,7 @@ func ParseQuery(v url.Values) (Query, error) {
 			}
 		}
 	}
-	if q.Output != "" && q.Output != "cdxj" && q.Output != outputJSON {
+	if q.Output != "" && q.Output != "cdxj" && q.Output != outputJSON && !IsLegacy(q.Output) {
 		return q, fmt.Errorf("invalid output")
 	}
 	f := v.Get("fields")
@@ -176,6 +176,9 @@ func ParseQuery(v url.Values) (Query, error) {
 		f = v.Get("fl")
 	}
 	if f != "" {
+		if IsLegacy(q.Output) {
+			return q, fmt.Errorf("field projection is incompatible with %s", q.Output)
+		}
 		q.Fields = strings.Split(f, ",")
 		for i, f := range q.Fields {
 			q.Fields[i] = fieldAlias(f)
@@ -549,6 +552,15 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 				if e := o.Transform(ctx, c, m); e != nil {
 					return e
 				}
+			}
+			if IsLegacy(q.Output) {
+				b, err := LegacyLine(c, m, q.Output)
+				if err != nil {
+					return err
+				}
+				wrote = true
+				_, err = w.Write(append(b, '\n'))
+				return err
 			}
 			ts := timestamp.Format14(c.GetSts().AsTime())
 			if q.Output == outputJSON {
