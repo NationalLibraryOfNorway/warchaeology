@@ -18,9 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipfs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipfs"
 	"github.com/spf13/afero"
 )
 

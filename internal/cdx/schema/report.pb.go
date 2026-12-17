@@ -370,7 +370,7 @@ const file_report_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\x1a@\n" +
 	"\x12CountBySchemeEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01BHZFgithub.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schemab\x06proto3"
+	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01BHZFgithub.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schemab\x06proto3"
 
 var (
 	file_report_proto_rawDescOnce sync.Once

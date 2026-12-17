@@ -4,13 +4,15 @@
 package filewalker
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
 	"github.com/spf13/afero"
 )
 
@@ -19,16 +21,18 @@ var ErrSkipFile = hooks.ErrSkipFile
 
 type FileHandler func(fs afero.Fs, path string) (stat.Result, error)
 
-// Preposterous wraps the PrePostHook function with result caching.
-func Preposterous(fs afero.Fs, path string, preHook hooks.OpenInputFileHook, postHook hooks.CloseInputFileHook, fileIndex *index.FileIndex, fn FileHandler) (stat.Result, error) {
-	var key string
-	if fileIndex != nil {
-		var err error
-		key, err = CheckpointKey(fs, path)
-		if err != nil {
-			return nil, err
-		}
-		result, err := fileIndex.GetFileStats(key)
+// ValidateWithCheckpoint reuses validation results for the current source version.
+func ValidateWithCheckpoint(ctx context.Context, fs afero.Fs, path string, preHook hooks.OpenInputFileHook, postHook hooks.CloseInputFileHook, fileIndex *index.FileIndex, fn FileHandler) (stat.Result, error) {
+	if fileIndex == nil {
+		return PrePostHookContext(ctx, fs, path, preHook, postHook, fn)
+	}
+	key, err := CheckpointKey(fs, path)
+	if err != nil {
+		return nil, err
+	}
+	version := SourceVersion(fs, path)
+	if version != nil {
+		result, err := fileIndex.GetVersionedFileStats(key, version)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get file stats: %w", err)
 		}
@@ -37,16 +41,43 @@ func Preposterous(fs afero.Fs, path string, preHook hooks.OpenInputFileHook, pos
 		}
 	}
 
-	// Wrap the function call with pre and post hooks
-	result, resultErr := PrePostHook(fs, path, preHook, postHook, fn)
-
-	if fileIndex != nil && resultErr == nil {
-		if err := fileIndex.SaveFileStats(key, result); err != nil {
-			return nil, fmt.Errorf("failed to save file stats: %w", err)
+	result, err := PrePostHookContext(ctx, fs, path, preHook, postHook, fn)
+	if err == nil && version != nil && bytes.Equal(version, SourceVersion(fs, path)) {
+		if err := fileIndex.SaveVersionedFileStats(key, result, version); err != nil {
+			return result, fmt.Errorf("failed to save file stats: %w", err)
 		}
 	}
+	return result, err
+}
 
-	return result, resultErr
+// SourceVersion encodes the locator and file and container metadata for a checkpoint.
+func SourceVersion(fs afero.Fs, path string) []byte {
+	info, err := fs.Stat(path)
+	if err != nil {
+		// The open hook may make the source available for validation.
+		return nil
+	}
+	locator, err := SourceLocator(fs, path)
+	if err != nil {
+		return nil
+	}
+	var container *FileVersion
+	version, present, err := ContainerVersion(locator)
+	if err != nil {
+		return nil
+	}
+	if present {
+		container = &version
+	}
+	encoded, err := json.Marshal(struct {
+		Locator   string
+		File      FileVersion
+		Container *FileVersion
+	}{locator, VersionOf(info), container})
+	if err != nil {
+		return nil
+	}
+	return encoded
 }
 
 // PrePostHook wraps a function with calls to open and close input file hooks.

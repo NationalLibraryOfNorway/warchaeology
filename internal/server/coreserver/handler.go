@@ -17,19 +17,19 @@ import (
 	"time"
 
 	"github.com/julienschmidt/httprouter"
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/keyvalue"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/api"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/handlers"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/keyvalue"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/api"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/handlers"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
 var lf = []byte("\n")
 
 type Handler struct {
-	Index    index.API
+	Index    cdx.API
 	Loader   loader.API
 	DebugAPI keyvalue.DebugAPI
 }
@@ -109,7 +109,7 @@ func (h Handler) search(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	response := make(chan index.CdxResponse)
+	response := make(chan cdx.CdxResponse)
 
 	if err = h.Index.Search(ctx, coreAPI, response); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -150,7 +150,7 @@ func (h Handler) listIds(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response := make(chan index.IdResponse)
+	response := make(chan cdx.IdResponse)
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
@@ -170,7 +170,7 @@ func (h Handler) listIds(w http.ResponseWriter, r *http.Request) {
 			slog.Warn("Failed result", "error", res.GetError())
 			continue
 		}
-		filename, offset, err := index.ParseStorageRef(res.GetValue())
+		filename, offset, err := cdx.ParseStorageRef(res.GetValue())
 		if err != nil {
 			slog.Warn("Failed to parse storage ref", "error", err, "storageRef", res.GetValue())
 			continue
@@ -223,7 +223,7 @@ func (h Handler) listFiles(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	responses := make(chan index.FileInfoResponse)
+	responses := make(chan cdx.FileInfoResponse)
 
 	if err := h.Index.ListFileInfo(ctx, coreAPI, responses); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -392,7 +392,7 @@ func (h Handler) listReports(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
-	responses := make(chan index.ReportResponse)
+	responses := make(chan cdx.ReportResponse)
 
 	if err := h.Index.ListReports(ctx, coreAPI, responses); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

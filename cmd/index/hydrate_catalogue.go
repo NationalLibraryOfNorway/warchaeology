@@ -19,12 +19,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcdigest"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcdigest"
 )
 
 // hydrateLookupError distinguishes catalogue failures from unverifiable WARCs.
@@ -165,14 +165,13 @@ type mountedWARCs struct {
 	path string
 }
 
-func (m mountedWARCs) matchesOriginal(ctx context.Context, fields map[string]any, donor *cdx.Capture) bool {
-	name, _ := fields["orig.filename"].(string)
-	if fields["mime"] != donor.GetMct() || name == "-" || !filepath.IsLocal(filepath.FromSlash(name)) {
+// matchesOriginal checks whether the row points to the donor or a byte-equivalent copy.
+func (m mountedWARCs) matchesOriginal(ctx context.Context, original *pywbOriginal, donor *cdx.Capture) bool {
+	if original == nil || original.mime != donor.GetMct() {
 		return false
 	}
-	offset, offsetErr := cdxNumber(fields["orig.offset"])
-	length, lengthErr := cdxNumber(fields["orig.length"])
-	if offsetErr != nil || lengthErr != nil || offset < 0 || length <= 0 {
+	name, offset, length := original.filename, original.offset, original.length
+	if name == "-" || !filepath.IsLocal(filepath.FromSlash(name)) || offset < 0 || length <= 0 {
 		return false
 	}
 	if name == donor.GetFilename() && offset == donor.GetOffset() && length == donor.GetRle() {
@@ -288,7 +287,7 @@ func (m mountedWARCs) RecordByStorageRef(ctx context.Context, ref string) (gowar
 		if offset < 0 || offset >= size || c.GetRle() <= 0 || c.GetRle() > size-offset {
 			return fmt.Errorf("indexed record range outside archive")
 		}
-		r, err := gowarc.NewWarcFileReaderFromStream(io.NewSectionReader(archiveReader{ctx, f}, 0, size), offset,
+		r, err := gowarc.NewReader(io.NewSectionReader(archiveReader{ctx, f}, 0, size), gowarc.ReaderConfig{Offset: offset},
 			gowarc.WithSyntaxErrorPolicy(gowarc.ErrIgnore), gowarc.WithSpecViolationPolicy(gowarc.ErrWarn))
 		if err != nil {
 			return err

@@ -10,8 +10,10 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,23 +22,66 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/julienschmidt/httprouter"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/validate"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/fulltext"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/archiveapi"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/coreserver"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipnum"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/redupe"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/validate"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/archiveapi"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/coreserver"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testhook"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipnum"
 	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 )
+
+func TestMain(m *testing.M) {
+	testhook.Main(m, runHook)
+}
+
+func runHook(mode string) error {
+	switch mode {
+	case "skip":
+		os.Exit(10)
+	case "reject":
+		return errors.New(hookRejection)
+	case "reject-bad":
+		if filepath.Base(os.Getenv("WARC_SRC_FILE_NAME")) == "bad.warc" {
+			return errors.New(hookRejection)
+		}
+		return nil
+	case "second-close":
+		return testhook.FailSecondClose()
+	case "log-output":
+		kind := os.Getenv("WARC_HOOK_TYPE")
+		if kind == "CloseOutputFile" {
+			info, err := os.Stat(os.Getenv("WARC_FILE_NAME"))
+			if err != nil {
+				return err
+			}
+			if os.Getenv("WARC_INFO_ID") == "" || os.Getenv("WARC_SIZE") != fmt.Sprint(info.Size()) {
+				return errors.New("invalid close hook metadata")
+			}
+		}
+		f, err := os.OpenFile(os.Getenv("HOOK_LOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(f, kind, os.Getenv("WARC_SRC_FILE_NAME"))
+		return errors.Join(err, f.Close())
+	}
+	return fmt.Errorf("unexpected hook mode %q", mode)
+}
 
 func TestZipnumSubcommands(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -95,6 +140,8 @@ func TestCaptureCommandValidation(t *testing.T) {
 		want string
 	}{
 		{"readonly inputs", []string{"serve", "--read-only", "capture.warc"}, nil, "rejects ingestion"},
+		{"zipnum skips overflow", []string{"serve", "--index-format=zipnum", "--skip-overflow-scans"}, nil, "requires a Badger catalogue"},
+		{"direct skips overflow", []string{"serve", "--wacz-index=direct", "a.wacz"}, map[string]string{"WARC_SKIP_OVERFLOW_SCANS": "true"}, "requires a Badger catalogue"},
 		{"zipnum inputs", []string{"serve", "--index-format", "zipnum", "capture.warc"}, nil, "does not accept ingestion"},
 		{"zipnum database flag", []string{"serve", "--index-format", "zipnum", "--index-dir", "db"}, nil, "index-dir is not valid"},
 		{"zipnum database environment", []string{"serve", "--index-format", "zipnum"}, map[string]string{"WARC_INDEX_DIR": "db"}, "index-dir is not valid"},
@@ -350,7 +397,7 @@ func TestIndexDirRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testcheck.Close(t, db)
-	archives := archiveapi.New(db, 100, 100)
+	archives := archiveapi.New(db, cdx.HTTPQueryOptions{ScanLimit: 100, ResultLimit: 100})
 	get := func(handler http.Handler, path string) []byte {
 		t.Helper()
 		w := httptest.NewRecorder()
@@ -507,11 +554,8 @@ func TestRetainedDedupSources(t *testing.T) {
 		if err = f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 && runtime.GOOS != "windows" {
-			hook := filepath.Join(t.TempDir(), "skip")
-			if err = os.WriteFile(hook, []byte("#!/bin/sh\nexit 10\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
+		if i == 0 {
+			hook := testhook.Executable(t, "skip")
 			if err := executeCaptureCommand(t, append(args, "--open-input-file-hook", hook, p)...); err != nil {
 				t.Fatal(err)
 			}
@@ -599,14 +643,7 @@ const hookRejection = "test hook rejected publication"
 
 func rejectingHook(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell hook")
-	}
-	path := filepath.Join(t.TempDir(), "reject-hook")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\necho '"+hookRejection+"' >&2\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return testhook.Executable(t, "reject")
 }
 
 func TestConversionCheckpointsFollowPublication(t *testing.T) {
@@ -639,6 +676,54 @@ func TestConversionCheckpointsFollowPublication(t *testing.T) {
 				t.Fatalf("retry outputs %v: %v", entries, err)
 			}
 		})
+	}
+}
+
+func TestRetrySharedConversionAfterInputFailure(t *testing.T) {
+	dir, out := t.TempDir(), t.TempDir()
+	good, bad := filepath.Join(dir, "good.warc"), filepath.Join(dir, "bad.warc")
+	if err := os.WriteFile(good, append(resourceBytes(1), resourceBytes(2)...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("malformed WARC"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"convert", "warc", "--keep-index", "--index-dir", t.TempDir(), "--output-dir", out,
+		"--continue-on-error", "--concurrency=1", "--concurrent-writers=1", "--file-size=4KB",
+		"--min-disk-free=0", "--compress=false", good, bad}
+	if err := executeCaptureCommand(t, args...); err == nil {
+		t.Fatal("malformed input was accepted")
+	}
+	if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+		t.Fatalf("failed run left output %v, error %v", files, err)
+	}
+	if err := os.WriteFile(bad, resourceBytes(3), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := executeCaptureCommand(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 3 {
+		t.Fatalf("expected three rotated outputs, got %v", files)
+	}
+	var content bytes.Buffer
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(out, file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		content.Write(data)
+	}
+	for i := 1; i <= 3; i++ {
+		if count := bytes.Count(content.Bytes(), fmt.Appendf(nil, "WARC-Target-URI: https://example.org/%d\r\n", i)); count != 1 {
+			t.Fatalf("record %d appears %d times", i, count)
+		}
 	}
 }
 
@@ -909,6 +994,61 @@ func TestIdentityRetryAfterMissingInput(t *testing.T) {
 	}
 }
 
+func TestConversionCheckpointRequiresOutput(t *testing.T) {
+	for _, oneToOne := range []bool{true, false} {
+		t.Run(fmt.Sprintf("one-to-one=%t", oneToOne), func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "input.warc")
+			if err := os.WriteFile(source, resourceBytes(1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			if err := os.Mkdir(out, 0700); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"convert", "warc", fmt.Sprintf("--one-to-one=%t", oneToOne), "--keep-index", "--compress=false", "--min-disk-free=0", "--index-dir", t.TempDir(), "--output-dir", out, "--subdir-pattern={YYYY}", source}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatalf("resume with published output: %v", err)
+			}
+			if err := os.Rename(out, out+"-previous"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(out, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if !oneToOne {
+				newInput := filepath.Join(filepath.Dir(source), "new.warc")
+				if err := os.WriteFile(newInput, resourceBytes(2), 0600); err != nil {
+					t.Fatal(err)
+				}
+				err := executeCaptureCommand(t, append(args[:len(args)-1], "--concurrency=1", newInput, source)...)
+				if err == nil || !strings.Contains(err.Error(), "has no WARC files") {
+					t.Fatalf("resume without shared output returned %v", err)
+				}
+				if entries, err := os.ReadDir(out); err != nil || len(entries) != 0 {
+					t.Fatalf("failed resume wrote output: %v, %v", entries, err)
+				}
+				return
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(out, "2022", "input.warc")
+			if data, err := os.ReadFile(output); err != nil || !bytes.Contains(data, []byte("example.org/1")) {
+				t.Fatalf("missing reconstructed output: %v", err)
+			}
+			if err := os.WriteFile(source, append(resourceBytes(1), resourceBytes(2)...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "changed since its checkpoint") {
+				t.Fatalf("resume with a changed source returned %v", err)
+			}
+		})
+	}
+}
+
 func TestContinuePastBadArchives(t *testing.T) {
 	for _, name := range []string{"validate", "convert", "dedup"} {
 		t.Run(name, func(t *testing.T) {
@@ -963,7 +1103,7 @@ func TestServeReturnsQueuedIngestionFailure(t *testing.T) {
 		}
 	}
 	err := executeCaptureCommand(t, "serve", "--address=127.0.0.1:0", "--concurrency=1", "--index-dir", t.TempDir(), dir)
-	if err == nil || !strings.Contains(err.Error(), "incomplete archive") {
+	if tail, ok := errors.AsType[*gowarc.IncompleteRecordError](err); !ok || !tail.Final || tail.Stage != gowarc.RecordVersion {
 		t.Fatalf("serve = %v", err)
 	}
 }
@@ -991,14 +1131,8 @@ func TestFulltextIndexesMixedCaseResources(t *testing.T) {
 }
 
 func TestIdentityCheckpointIsolatesHookFailure(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell hook")
-	}
 	dir, work := t.TempDir(), t.TempDir()
-	hook := filepath.Join(dir, "close-hook")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncase \"$WARC_SRC_FILE_NAME\" in */bad.warc) exit 1;; esac\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	hook := testhook.Executable(t, "reject-bad")
 	good, bad := filepath.Join(dir, "good.warc"), filepath.Join(dir, "bad.warc")
 	for i, path := range []string{good, bad} {
 		if err := os.WriteFile(path, resourceBytes(i), 0600); err != nil {
@@ -1057,22 +1191,26 @@ func TestIndexRejectsAmbiguousTarBeforePublication(t *testing.T) {
 }
 
 func TestRepairedConversionResumes(t *testing.T) {
-	out := t.TempDir()
-	args := []string{"convert", "warc", "--repair", "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc"}
-	if err := executeCaptureCommand(t, args...); err == nil {
-		t.Fatal("expected repair diagnostics")
-	}
-	path := filepath.Join(out, "convert.warc")
-	before, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "5 errors") {
-		t.Fatalf("cached diagnostics: %v", err)
-	}
-	after, err := os.Stat(path)
-	if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
-		t.Fatalf("output changed on retry: %v", err)
+	for _, command := range []string{"repair", "convert warc -R"} {
+		t.Run(command, func(t *testing.T) {
+			out := t.TempDir()
+			args := append(strings.Fields(command), "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc")
+			if err := executeCaptureCommand(t, args...); err == nil {
+				t.Fatal("expected repair diagnostics")
+			}
+			path := filepath.Join(out, "convert.warc")
+			before, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "4 errors") {
+				t.Fatalf("cached diagnostics: %v", err)
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+				t.Fatalf("output changed on retry: %v", err)
+			}
+		})
 	}
 }
 
@@ -1164,10 +1302,15 @@ func TestDedupDiscardsIncompleteIdentity(t *testing.T) {
 	}
 }
 
-func TestForcedCommandsReachLastMember(t *testing.T) {
+func forcedInput(t *testing.T, gap bool) string {
+	t.Helper()
 	var compressed bytes.Buffer
 	for i := 1; i <= 3; i++ {
 		record := resourceBytes(i)
+		if i == 2 && gap {
+			compressed.WriteString("boundary junk")
+			continue
+		}
 		if i == 2 {
 			record = bytes.Replace(record, []byte("WARC-Type: resource"), []byte("WARC-Type: unknown"), 1)
 		}
@@ -1183,6 +1326,26 @@ func TestForcedCommandsReachLastMember(t *testing.T) {
 	if err := os.WriteFile(src, compressed.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return src
+}
+
+func TestForceDoesNotSkipStrictFailures(t *testing.T) {
+	src := forcedInput(t, false)
+	for _, command := range []string{"cat", "ls", "validate", "convert warc"} {
+		t.Run(command, func(t *testing.T) {
+			args := append(strings.Fields(command), "--strict", "--force", "--nth", "2", src)
+			if command == "convert warc" {
+				args = append(args, "--one-to-one", "--output-dir", t.TempDir(), "--min-disk-free=0")
+			}
+			if err := executeCaptureCommand(t, args...); err == nil {
+				t.Fatal("force skipped strict validation failure")
+			}
+		})
+	}
+}
+
+func TestForcedCommandsReachLastMember(t *testing.T) {
+	src := forcedInput(t, true)
 	for _, command := range []string{"cat", "ls"} {
 		for _, tc := range []struct {
 			name        string
@@ -1202,8 +1365,8 @@ func TestForcedCommandsReachLastMember(t *testing.T) {
 				os.Stdout = output
 				defer func() { os.Stdout = previous; testcheck.Close(t, output) }()
 				args := append([]string{command, "--strict", src}, tc.flags...)
-				if err := executeCaptureCommand(t, args...); err != nil && tc.last {
-					t.Fatal(err)
+				if err := executeCaptureCommand(t, args...); (err == nil) != tc.last {
+					t.Fatalf("last member expected=%t, error=%v", tc.last, err)
 				}
 				data, err := os.ReadFile(output.Name())
 				if err != nil {
@@ -1223,24 +1386,27 @@ func TestForcedCommandsReachLastMember(t *testing.T) {
 			args = append(args, "warc", "--one-to-one", "--compress=false", "--output-dir", out, "--min-disk-free=0")
 		}
 		args = append(args, "--strict", "--force", "--keep-index", "--index-dir", idx, src)
-		if err := executeCaptureCommand(t, args...); err != nil {
-			t.Fatal(err)
+		if err := executeCaptureCommand(t, args...); err == nil {
+			t.Fatal("gap was not reported")
 		}
 		if command == "convert" {
-			data, err := os.ReadFile(filepath.Join(out, "input.warc"))
-			if err != nil || !bytes.Contains(data, []byte("https://example.org/3")) {
-				t.Fatalf("last record missing: %v", err)
+			if data, err := os.ReadFile(filepath.Join(out, "input.warc")); err != nil || !bytes.Contains(data, []byte("https://example.org/3")) {
+				t.Fatalf("missing recovered output: %v", err)
 			}
 		}
 		files := openCommandCheckpoints(t, command, idx)
 		r, err := files.GetFileStats(src)
 		testcheck.Close(t, files)
-		if command == "validate" {
-			if err := executeCaptureCommand(t, "validate", "--strict", "--keep-index", "--index-dir", idx, src); err == nil {
-				t.Fatal("strict retry accepted malformed member")
+		if command == "convert" {
+			if err != nil || r != nil {
+				t.Fatalf("unexpected conversion checkpoint %v, %v", r, err)
 			}
+			continue
 		}
-		if err != nil || r == nil || r.Records() != 2 {
+		if err := executeCaptureCommand(t, "validate", "--strict", "--keep-index", "--index-dir", idx, src); err == nil {
+			t.Fatal("strict retry accepted malformed member")
+		}
+		if err != nil || r == nil || r.Records() != 2 || r.ErrorCount() != 1 {
 			t.Fatalf("%s checkpoint %v, %v", command, r, err)
 		}
 	}
@@ -1523,7 +1689,966 @@ func TestFulltextRejectsBeforeIngestion(t *testing.T) {
 		t.Fatal(err, after.String())
 	}
 	stats, err := db.Stats(t.Context())
-	if err != nil || stats["captures"] != int64(1) {
+	if err != nil || stats.Captures != int64(1) {
 		t.Fatal(err, stats)
+	}
+}
+
+func TestLongNativeKeysExportAndReingest(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	dir := t.TempDir()
+	input := filepath.Join(dir, "native.warc")
+	path := strings.Repeat("x", 100000)
+	record := bytes.Replace(resourceBytes(1), []byte("https://example.org/1"), []byte("filedesc:sample "+path), 1)
+	if err := os.WriteFile(input, record, 0600); err != nil {
+		t.Fatal(err)
+	}
+	pack := filepath.Join(dir, "native.wacz")
+	if err := os.WriteFile(pack, zipWithMembers(t, map[string][]byte{"archive/native.warc": record}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("WARC_LONG_URL_KEYS", "skip")
+	for _, source := range []string{input, pack} {
+		for _, pywb := range []bool{false, true} {
+			out := filepath.Join(dir, "export.cdxj.gz")
+			args := []string{"index", "--index-file", out}
+			if pywb {
+				args = append(args, "--pywb")
+			}
+			if err := executeCaptureCommand(t, append(args, source)...); err != nil {
+				t.Fatal(err)
+			}
+			f, err := os.Open(out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reader, err := gzip.NewReader(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, err := io.ReadAll(reader)
+			testcheck.Close(t, reader)
+			testcheck.Close(t, f)
+			if err != nil || !bytes.HasPrefix(b, []byte("filedesc:sample%20"+path+" ")) {
+				t.Fatalf("long native key missing in %s, pywb=%v: %v", source, pywb, err)
+			}
+		}
+	}
+	dbdir := filepath.Join(dir, "db")
+	for _, policy := range []string{"skip", "preserve"} {
+		if err := executeCaptureCommand(t, "index", "--index-format=badger", "--long-url-keys="+policy, "--index-dir", dbdir, input); err != nil {
+			t.Fatal(err)
+		}
+		db, err := cdxstore.Open(t.Context(), cdxstore.Options{Dir: dbdir, Format: "badger", ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got int
+		err = db.Scan(t.Context(), "", "", func(c *cdx.Capture) error { got++; return nil })
+		testcheck.Close(t, db)
+		if err != nil || (got == 1) != (policy == "preserve") {
+			t.Fatalf("%s: %d captures, %v", policy, got, err)
+		}
+	}
+}
+
+func TestSkippedLongKeyStopsAtSelectedRecord(t *testing.T) {
+	for _, flag := range []string{"--nth=1", "--limit=1"} {
+		t.Run(flag, func(t *testing.T) {
+			t.Cleanup(viper.Reset)
+			dir := t.TempDir()
+			input := filepath.Join(dir, "nth.warc")
+			record := bytes.Replace(resourceBytes(1), []byte("example.org/1"), []byte("example.org/"+strings.Repeat("x", 90000)), 1)
+			if err := os.WriteFile(input, append(record, []byte("malformed next record\r\n")...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			dbdir := filepath.Join(dir, "db")
+			if err := executeCaptureCommand(t, "index", flag, "--index-format=badger", "--long-url-keys=skip", "--index-dir", dbdir, input); err != nil {
+				t.Fatal(err)
+			}
+			db, err := cdxstore.Open(t.Context(), cdxstore.Options{Dir: dbdir, Format: "badger", ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testcheck.Close(t, db)
+			if err := db.Scan(t.Context(), "", "", func(*cdx.Capture) error { return fmt.Errorf("unexpected capture") }); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestRedupeByteSizeFlags(t *testing.T) {
+	root := t.TempDir()
+	src := filepath.Join(root, "a.warc")
+	if err := os.WriteFile(src, resourceBytes(1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(root, "work")
+	out := filepath.Join(root, "out")
+	args := []string{"redupe", "--index-dir", work, "--output-dir", out, src}
+	for _, flag := range []string{"--file-size", "--min-size-gain"} {
+		for _, audit := range []string{"--audit=true", "--audit=false"} {
+			err := executeCaptureCommand(t, append(args, audit, flag, "oops")...)
+			if err == nil || !strings.Contains(err.Error(), flag) || !strings.Contains(err.Error(), "oops") {
+				t.Fatalf("%s %s: %v", audit, flag, err)
+			}
+			for _, dir := range []string{work, out} {
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("unexpected directory %s: %v", dir, err)
+				}
+			}
+		}
+	}
+
+	if err := executeCaptureCommand(t, append(args, "--file-size", "1 GB")...); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, append(args, "--file-size", "2GB")...); err == nil || !strings.Contains(err.Error(), "effective configuration changed") {
+		t.Fatalf("changed file size: %v", err)
+	}
+	report := filepath.Join(root, "report.json")
+	if err := executeCaptureCommand(t, append(args, "--file-size", "1024MB", "--report", report)...); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actual struct {
+		Configuration struct {
+			FileSize int64 `json:"file_size"`
+		} `json:"configuration"`
+	}
+	if err := json.Unmarshal(data, &actual); err != nil {
+		t.Fatal(err)
+	}
+	if actual.Configuration.FileSize != 1<<30 {
+		t.Fatalf("unexpected report: %s", data)
+	}
+}
+
+func TestRedupePreviewLeavesOnlyReport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input.warc")
+	if err := os.WriteFile(path, resourceBytes(1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	work, out := t.TempDir(), t.TempDir()
+	for _, verify := range []string{"--verify-payloads=false", "--verify-payloads=true"} {
+		if err := executeCaptureCommand(t, "redupe", "--index-dir", work, "--output-dir", out, "--audit", verify, path); err != nil {
+			t.Fatal(err)
+		}
+		if files, err := filepath.Glob(filepath.Join(work, "inventory-*")); err != nil || len(files) != 0 {
+			t.Fatalf("preview left scratch: %v, %v", files, err)
+		}
+		if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+			t.Fatalf("preview published output: %v, %v", files, err)
+		}
+	}
+	if err := executeCaptureCommand(t, "redupe", "--index-dir", work, "--output-dir", out, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "2022", "completion.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "2022", "manifest.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("manifest should be opt-in: %v", err)
+	}
+}
+
+func TestRedupeRestartRejectsChangedInputs(t *testing.T) {
+	for _, change := range []string{"added", "removed", "modified", "container", "interval", "anchor", "selection"} {
+		t.Run(change, func(t *testing.T) {
+			src, work, out := t.TempDir(), t.TempDir(), t.TempDir()
+			path := filepath.Join(src, "a.warc")
+			data := resourceBytes(1)
+			if change == "container" {
+				path = filepath.Join(src, "inputs.zip")
+				data = zipWithMembers(t, map[string][]byte{"a.warc": data})
+			}
+			if err := os.WriteFile(path, data, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"redupe", "--index-dir", work, "--output-dir", out, src}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			switch change {
+			case "added":
+				err = os.WriteFile(filepath.Join(src, "b.warc"), resourceBytes(2), 0600)
+			case "removed":
+				err = os.Remove(path)
+				if err == nil {
+					err = os.WriteFile(filepath.Join(src, "b.warc"), resourceBytes(2), 0600)
+				}
+			case "modified":
+				var before os.FileInfo
+				before, err = os.Stat(path)
+				if err == nil {
+					err = os.WriteFile(path, resourceBytes(2), 0600)
+				}
+				if err == nil {
+					err = os.Chtimes(path, before.ModTime(), before.ModTime())
+				}
+			case "container":
+				err = os.Chtimes(path, time.Unix(123, 0), time.Unix(123, 0))
+			case "interval":
+				args = append(args, "--interval=month")
+			case "anchor":
+				args = append(args, "--anchor=2020-02-01")
+			case "selection":
+				args = append(args, "--recursive")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "effective configuration changed") {
+				t.Fatalf("unexpected rewrite result %v", err)
+			}
+		})
+	}
+}
+
+func TestDedupMissingDigestModes(t *testing.T) {
+	for _, mode := range []string{"default", "--add-missing-digests", "-R", "both", "config"} {
+		t.Run(mode, func(t *testing.T) {
+			out, work := t.TempDir(), t.TempDir()
+			path := filepath.Join(t.TempDir(), "source.warc")
+			originalDigest := sha1.Sum([]byte(strings.Repeat("payload", 500)))
+			declared := []byte("WARC-Payload-Digest: sha1:" + base32.StdEncoding.EncodeToString(originalDigest[:]))
+			var input []byte
+			for id := 1; id <= 5; id++ {
+				rec := resourceBytes(id)
+				switch id {
+				case 1, 2:
+					start := bytes.Index(rec, []byte("WARC-Payload-Digest:"))
+					end := start + bytes.Index(rec[start:], []byte("\r\n")) + 2
+					rec = append(rec[:start], rec[end:]...)
+				case 5:
+					rec = bytes.Replace(rec, []byte("payloadpayload"), []byte("alteredpayload"), 1)
+				}
+				input = append(input, rec...)
+			}
+			if err := os.WriteFile(path, input, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"dedup", "--one-to-one", "--compress=false", "--deterministic", "--min-size-gain=0", "--index-dir", work, "--output-dir", out, path}
+			switch mode {
+			case "both":
+				args = append(args, "-R", "--add-missing-digests")
+			case "config":
+				cfg := filepath.Join(work, "config.yaml")
+				if err := os.WriteFile(cfg, []byte("repair: true\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--config", cfg)
+			case "default":
+			default:
+				args = append(args, mode)
+			}
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			command := NewWarcCommand()
+			var diagnostics bytes.Buffer
+			command.SetErr(&diagnostics)
+			command.SetArgs(args)
+			command.SetOut(io.Discard)
+			if err := command.Execute(); err == nil {
+				t.Fatal("contradictory digest passed")
+			}
+			legacy := mode == "-R" || mode == "both" || mode == "config"
+			if strings.Contains(diagnostics.String(), "deprecated:") != legacy {
+				t.Fatalf("unexpected diagnostic %s", diagnostics.String())
+			}
+			data, err := os.ReadFile(filepath.Join(out, "source.warc"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			records := bytes.Split(data, []byte("WARC/1.1\r\n"))
+			types := map[int]string{}
+			for _, rec := range records {
+				for id := 1; id <= 5; id++ {
+					if bytes.Contains(rec, []byte(fmt.Sprintf("WARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-%012d>", id))) {
+						if bytes.Contains(rec, []byte("WARC-Type: revisit")) {
+							types[id] = "revisit"
+						} else {
+							types[id] = "full"
+						}
+						if id == 5 && (!bytes.Contains(rec, []byte("alteredpayload")) || !bytes.Contains(rec, declared)) {
+							t.Fatal("contradictory label or body lost")
+						}
+					}
+				}
+			}
+			second := "revisit"
+			if mode == "default" {
+				second = "full"
+			}
+			if len(types) != 5 || types[1] != "full" || types[2] != second || types[4] != "revisit" || types[5] != "full" {
+				t.Fatal(types)
+			}
+		})
+	}
+}
+
+func TestRedupeRestartsPublication(t *testing.T) {
+	dir, output, work := t.TempDir(), t.TempDir(), t.TempDir()
+	source := filepath.Join(dir, "source.warc")
+	records := append(resourceBytes(1), bytes.Replace(resourceBytes(2), []byte("2022-01"), []byte("2023-01"), 1)...)
+	if err := os.WriteFile(source, records, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TEST_HOOK_DIR", dir)
+	hook := testhook.Executable(t, "second-close")
+	args := []string{"redupe", "--index-dir", work, "--output-dir", output, "--close-output-file-hook", hook, "--manifest", source}
+	if err := executeCaptureCommand(t, append(args, "--audit", "--verify-payloads")...); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil {
+		t.Fatal("expected second period publication failure")
+	}
+	manifest := filepath.Join(output, "2022", "manifest.jsonl")
+	before, err := os.Stat(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(output, "2023")); !os.IsNotExist(err) {
+		t.Fatal("second period published", err)
+	}
+	if err := executeCaptureCommand(t, args...); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(manifest)
+	if err != nil || !os.SameFile(before, after) {
+		t.Fatal("completed period replaced", err)
+	}
+	if _, err := os.Stat(filepath.Join(output, "2023", "completion.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte("changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "checksum mismatch") {
+		t.Fatal(err)
+	}
+}
+
+func TestFullStdoutFailsCommand(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires /dev/full")
+	}
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = full
+	defer func() { os.Stdout = stdout; testcheck.Close(t, full) }()
+	for _, command := range []string{"cat", "ls"} {
+		for _, keepGoing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/continue=%t", command, keepGoing), func(t *testing.T) {
+				err := executeCaptureCommand(t, command, fmt.Sprintf("--continue-on-error=%t", keepGoing), "../testdata/warc/single-record.warc")
+				if !errors.Is(err, syscall.ENOSPC) {
+					t.Fatalf("expected ENOSPC, got %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestStandaloneIndexConversionAndImport(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "input.cdxj")
+	row := `post-key 20250102030405 {"url":"https://example.org/","method":"POST","requestBody":"q=1","length":40,"offset":2,"filename":"test.warc","orig.length":77,"orig.offset":8,"orig.filename":"donor.warc","extension":"private"}`
+	if err := os.WriteFile(input, []byte(row+"\n"+row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "linked.cdxj")
+	if err := os.Symlink(input, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{"cdx11", "cdx14"} {
+		out := filepath.Join(dir, format+".cdx.gz")
+		if err := executeCaptureCommand(t, "index", "--symlinks", "--index-format", format, "--index-file", out, link); err != nil {
+			t.Fatal(err)
+		}
+		back := filepath.Join(dir, "converted.cdxj")
+		if err := executeCaptureCommand(t, "index", "--index-file", back, out); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(back)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.HasPrefix(data, []byte("post-key ")) || bytes.Count(data, []byte("\n")) != 1 || bytes.Contains(data, []byte("private")) || bytes.Contains(data, []byte("donor.warc")) != (format == "cdx14") {
+			t.Fatalf("%s: %s", format, data)
+		}
+		dbDir := filepath.Join(dir, format+"-db")
+		if err := executeCaptureCommand(t, "index", "--index-format", "badger", "--index-dir", dbDir, out); err != nil {
+			t.Fatal(err)
+		}
+		db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: dbDir, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var exported bytes.Buffer
+		err = db.Export(t.Context(), &exported)
+		testcheck.Close(t, db)
+		if err != nil || !db.IndexOnly() || !strings.Contains(exported.String(), "test.warc") {
+			t.Fatal(exported.String(), err)
+		}
+	}
+	target := filepath.Join(dir, "cdx11.cdx.gz")
+	before, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, []byte(row+"\nmalformed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	err = executeCaptureCommand(t, "index", "--index-format", "cdx11", "--index-file", target, input)
+	if err == nil || !strings.Contains(err.Error(), "line 2") {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(target)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("previous output lost", err)
+	}
+	if err := executeCaptureCommand(t, "index", "--index-file", input, input); err == nil || !strings.Contains(err.Error(), "aliases") {
+		t.Fatal(err)
+	}
+}
+
+func TestLegacyIndexFromArchives(t *testing.T) {
+	dir := t.TempDir()
+	raw := resourceBytes(1)
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{{"capture.warc", raw}, {"capture.wacz", zipWithMembers(t, map[string][]byte{"archive/capture.warc": raw})}} {
+		path := filepath.Join(dir, tc.name)
+		if err := os.WriteFile(path, tc.data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(dir, "out.cdx")
+		if err := executeCaptureCommand(t, "index", "--index-format", "cdx14", "--index-file", out, path); err != nil {
+			t.Fatal(err)
+		}
+		row, err := os.ReadFile(out)
+		cols := strings.Fields(string(row))
+		if err != nil || len(cols) != 14 || !strings.HasSuffix(cols[10], "capture.warc") {
+			t.Fatal(string(row), err)
+		}
+	}
+}
+
+func TestLegacyRedirectRevisit(t *testing.T) {
+	d := t.TempDir()
+	input := filepath.Join(d, "in.warc")
+	block := "HTTP/1.1 302 Found\r\nLocation: https://example.org/new\r\n\r\n"
+	raw := fmt.Sprintf("WARC/1.1\r\nWARC-Type: revisit\r\nWARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-000000000000>\r\nWARC-Date: 2022-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/\r\nWARC-Profile: http://netpreserve.org/warc/1.1/revisit/identical-payload-digest\r\nWARC-Payload-Digest: sha1:VL2MMHO4YXUKFWV63YHTWSBM3GXKSQ2N\r\nWARC-Refers-To-Target-URI: https://example.org/original\r\nWARC-Refers-To-Date: 2021-01-01T00:00:00Z\r\nContent-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", len(block), block)
+	if e := os.WriteFile(input, []byte(raw), 0600); e != nil {
+		t.Fatal(e)
+	}
+
+	out := filepath.Join(d, "red.cdx")
+	if e := executeCaptureCommand(t, "index", "--index-format", "cdx14", "--index-file", out, input); e != nil {
+		t.Fatal(e)
+	}
+	b, e := os.ReadFile(out)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(string(b), "https://example.org/new") {
+		t.Fatal(string(b))
+	}
+}
+
+func TestStandaloneImportCloseHookControlsPublication(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(t.TempDir(), "input.cdx")
+	const row = "producer-key 20250102030405 https://example.org/ text/html 200 - - - 40 2 test.warc"
+	if err := os.WriteFile(input, []byte(row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"index", "--index-format", "badger", "--index-dir", dir, input}
+	err := executeCaptureCommand(t, append(args, "--close-input-file-hook", rejectingHook(t))...)
+	if err == nil || !strings.Contains(err.Error(), hookRejection) {
+		t.Fatalf("expected rejecting hook: %v", err)
+	}
+	export := func() string {
+		t.Helper()
+		db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: dir, ReadOnly: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer testcheck.Close(t, db)
+		var buf bytes.Buffer
+		if err := db.Export(t.Context(), &buf); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	if got := export(); got != "" {
+		t.Fatalf("published rejected import: %s", got)
+	}
+	if err := executeCaptureCommand(t, args...); err != nil {
+		t.Fatal(err)
+	}
+	if got := export(); !strings.Contains(got, "test.warc") {
+		t.Fatalf("missing capture on retry: %s", got)
+	}
+}
+
+func TestStandaloneImportWideRows(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "wide.cdx")
+	url := "https://example.org/" + strings.Repeat("x", 600000)
+	const fields = " text/html 200 - - - 40 2 test.warc\n"
+	row := url + " 20250102030405 " + url + fields
+	row += "small 20250102030405 https://example.org/small" + fields
+	if err := os.WriteFile(input, []byte(row), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		policy string
+		want   int
+	}{{"preserve", 2}, {"skip", 1}, {"error", 0}} {
+		t.Run(tc.policy, func(t *testing.T) {
+			dir := t.TempDir()
+			err := executeCaptureCommand(t, "index", "--index-format", "badger", "--index-dir", dir, "--long-url-keys", tc.policy, input)
+			if tc.policy == "error" {
+				if err == nil || !strings.Contains(err.Error(), "URL key exceeds") {
+					t.Fatalf("expected key policy error: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: dir, ReadOnly: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer testcheck.Close(t, db)
+			count := 0
+			err = db.Scan(t.Context(), "", "", func(*cdx.Capture) error { count++; return nil })
+			if err != nil || count != tc.want {
+				t.Fatalf("got %d rows, want %d: %v", count, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestDedupPreservesUnparsedHTTP(t *testing.T) {
+	for _, kind := range []string{"response", "resource"} {
+		for _, add := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/add=%t", kind, add), func(t *testing.T) {
+				payload := strings.Repeat("payload", 500)
+				hash := sha1.Sum([]byte(payload))
+				digest := "sha1:" + base32.StdEncoding.EncodeToString(hash[:])
+				bad := "HTTP/1.1 invalid\r\nX-Capture: retained\r\n\r\n" + payload
+				good := "HTTP/1.1 200 OK\r\n\r\n" + payload
+				blocks := []string{bad, good, bad, bad, good}
+				var input strings.Builder
+				var ids []string
+				for i, block := range blocks {
+					id := fmt.Sprintf("urn:uuid:20add669-b781-4c66-977c-%012d", i)
+					ids = append(ids, id)
+					fmt.Fprintf(&input, "WARC/1.1\r\nWARC-Type: %s\r\nWARC-Record-ID: <%s>\r\nWARC-Date: 2021-01-02T03:04:05Z\r\nWARC-Target-URI: https://example.org/%d\r\n", kind, id, i)
+					if i != 3 {
+						fmt.Fprintf(&input, "WARC-Payload-Digest: %s\r\n", digest)
+					}
+					fmt.Fprintf(&input, "Content-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", len(block), block)
+				}
+				path := filepath.Join(t.TempDir(), "mixed.warc")
+				if err := os.WriteFile(path, []byte(input.String()), 0600); err != nil {
+					t.Fatal(err)
+				}
+				out := t.TempDir()
+				args := []string{"dedup", "--one-to-one", "--compress=false", "--min-size-gain=0", "--index-dir", t.TempDir(), "--output-dir", out, "--min-disk-free=0", "--min-index-disk-free=0", path}
+				if add {
+					args = append(args, "--add-missing-digests")
+				}
+				if err := executeCaptureCommand(t, args...); err != nil {
+					t.Fatal(err)
+				}
+				r, err := gowarc.Open(filepath.Join(out, "mixed.warc"), gowarc.ReaderConfig{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testcheck.Close(t, r)
+				i := 0
+				for rec, err := range r.Records() {
+					if err != nil {
+						t.Fatal(err)
+					}
+					w := rec.WarcRecord
+					if w.Type() != gowarc.Warcinfo {
+						if i >= len(ids) || w.RecordId() != ids[i] {
+							t.Fatalf("unexpected record %s", w.RecordId())
+						}
+						if i == 4 {
+							if w.Type() != gowarc.Revisit || w.WarcHeader().GetId(gowarc.WarcRefersTo) != ids[1] {
+								t.Fatal("expected revisit to valid donor")
+							}
+						} else {
+							if w.Type().String() != kind {
+								t.Fatal(w.Type())
+							}
+							raw, err := w.Block().RawBytes()
+							if err != nil {
+								t.Fatal(err)
+							}
+							b, err := io.ReadAll(raw)
+							if err != nil || string(b) != blocks[i] {
+								t.Fatalf("block %d changed: %v", i, err)
+							}
+							want := digest
+							if i == 3 {
+								want = ""
+							}
+							if got := w.WarcHeader().Get(gowarc.WarcPayloadDigest); got != want {
+								t.Fatalf("digest %q, want %q", got, want)
+							}
+						}
+						i++
+					}
+					if err := rec.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if i != len(ids) {
+					t.Fatalf("read %d captures", i)
+				}
+				reportPath := filepath.Join(t.TempDir(), "audit.json")
+				if err := executeCaptureCommand(t, "audit", "--verify-payloads", "--report", reportPath, out); err == nil {
+					t.Fatal("expected malformed records to produce findings")
+				}
+				data, err := os.ReadFile(reportPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var report struct {
+					Summary struct {
+						Complete bool           `json:"scanComplete"`
+						Counts   map[string]int `json:"counts"`
+					} `json:"summary"`
+				}
+				if err := json.Unmarshal(data, &report); err != nil {
+					t.Fatal(err)
+				}
+				if !report.Summary.Complete || report.Summary.Counts["invalid-record"] != 3 || report.Summary.Counts["output-consistent"] != 1 {
+					t.Fatal(string(data))
+				}
+			})
+		}
+	}
+}
+
+func TestLegacyRequestConversion(t *testing.T) {
+	for _, format := range []string{"cdx11", "cdx14"} {
+		t.Run(format, func(t *testing.T) {
+			dir := t.TempDir()
+			src, dst := filepath.Join(dir, "in.cdx"), filepath.Join(dir, "out.cdxj")
+			var rows strings.Builder
+			for i, method := range []string{"post", "put", "get"} {
+				url := "https://example.org/"
+				key := "org,example)/?__wb_method=" + method + "&x=1"
+				if method == "get" {
+					url += "?__wb_method=post"
+					key = "org,example)/?__wb_method=post"
+				}
+				fmt.Fprintf(&rows, "%s 20220101000000 %s text/plain 200 - - - 12 %d a.warc", key, url, i)
+				if format == "cdx14" {
+					rows.WriteString(" 3 4 donor.warc")
+				}
+				rows.WriteByte('\n')
+			}
+			if err := os.WriteFile(src, []byte(rows.String()), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, "index", "--index-file", dst, src); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			importRows := func(input string) string {
+				db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: t.TempDir(), IndexOnly: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testcheck.Close(t, db)
+				if _, err := db.Upload(t.Context(), strings.NewReader(input), cdxstore.UploadOptions{}); err != nil {
+					t.Fatal(err)
+				}
+				var out strings.Builder
+				if err := db.Export(t.Context(), &out); err != nil {
+					t.Fatal(err)
+				}
+				return out.String()
+			}
+			want := importRows(rows.String())
+			if got := importRows(string(data)); got != want || strings.Count(got, `"requestBody":"x=1"`) != 2 || strings.Count(got, `"method"`) != 2 || (format == "cdx14" && strings.Count(got, "donor.warc") != 3) {
+				t.Fatalf("converted import:\n%s\ndirect import:\n%s", got, want)
+			}
+			invalid := rows.String() + strings.Replace(strings.Split(rows.String(), "\n")[0], "&x=1", "&__wb_method=put", 1)
+			if err := os.WriteFile(src, []byte(invalid), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, "index", "--index-file", filepath.Join(dir, "bad.cdxj"), src); err == nil || !strings.Contains(err.Error(), "line 4") {
+				t.Fatalf("ambiguous marker: %v", err)
+			}
+		})
+	}
+}
+
+func TestDedupMalformedChunkMissingDigest(t *testing.T) {
+	for _, mode := range []string{"--add-missing-digests", "-R"} {
+		t.Run(mode, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "source.warc")
+			out := t.TempDir()
+			header := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+			bad := header + "5\r\nab"
+			var input strings.Builder
+			for i, block := range []string{bad, header + "0\r\n\r\n"} {
+				fmt.Fprintf(&input, "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-%012d>\r\nWARC-Date: 2022-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/%d\r\nContent-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", i, i, len(block), block)
+			}
+			if err := os.WriteFile(src, []byte(input.String()), 0600); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(t.TempDir(), "dedup.log")
+			err := executeCaptureCommand(t, "dedup", mode, "--log-file", logPath, "--one-to-one", "--compress=false", "--index-dir", t.TempDir(), "--output-dir", out, src)
+			data, readErr := os.ReadFile(filepath.Join(out, "source.warc"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			recs := strings.Split(string(data), "WARC-Type: response\r\n")
+			if len(recs) != 3 || !strings.Contains(recs[1], bad+"\r\n\r\n") || strings.Contains(recs[1], "WARC-Payload-Digest:") || strings.Contains(recs[1], "WARC-Block-Digest:") || !strings.Contains(recs[2], fmt.Sprintf("WARC-Payload-Digest: sha256:%x", sha256.Sum256(nil))) {
+				t.Fatalf("unexpected output: %s", data)
+			}
+			log, logErr := os.ReadFile(logPath)
+			if logErr != nil {
+				t.Fatal(logErr)
+			}
+			if bytes.Count(log, []byte("retained raw block")) != 1 || bytes.Contains(log, []byte("Validation error")) {
+				t.Fatalf("raw pass-through diagnostics: %s", log)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestServeRejectsUnusedZipnumDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "catalogue")
+	err := executeCaptureCommand(t, "serve", "--index-dir", dir, "--zipnum-dir", t.TempDir(), "--address", "invalid-address")
+	if err == nil || !strings.Contains(err.Error(), "zipnum-dir") {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("catalogue stat: %v", err)
+	}
+}
+
+func TestValidationCheckpointRejectsChangedSource(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "input.warc")
+	if err := os.WriteFile(input, resourceBytes(1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"validate", "--keep-index", "--index-dir", t.TempDir(), input}
+	if err := executeCaptureCommand(t, args...); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, []byte("truncated archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil {
+		t.Fatal("validation accepted the changed file")
+	}
+}
+
+func TestValidationModesConflict(t *testing.T) {
+	for _, env := range []bool{false, true} {
+		args := []string{"validate", "--strict", "../testdata/warc/single-record.warc"}
+		if env {
+			t.Setenv("WARC_LENIENT", "true")
+		} else {
+			args = append(args, "--lenient")
+		}
+		if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+			t.Fatalf("lenient from environment=%v: %v", env, err)
+		}
+	}
+}
+
+func TestRedupeIdentity(t *testing.T) {
+	dir := t.TempDir()
+	mixed := append(resourceBytes(1), bytes.Replace(resourceBytes(2), []byte("2022-01"), []byte("2023-01"), 1)...)
+	if err := os.WriteFile(filepath.Join(dir, "batch.warc"), append(mixed, resourceBytes(3)...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "second.warc"), resourceBytes(4), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"--one-to-one", "--name-generator=identity"} {
+		t.Run(mode, func(t *testing.T) {
+			out := t.TempDir()
+			compress := mode == "--one-to-one"
+			args := []string{"redupe", "--index-dir", t.TempDir(), "--output-dir", out, "--prefix=p-", "--verify-payloads", "--manifest", "--concurrency=2", fmt.Sprintf("--compress=%t", compress), dir, mode}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range map[string]string{"2022/p-batch.warc": "13", "2023/p-batch.warc": "2", "2022/p-second.warc": "4"} {
+				if compress {
+					name += ".gz"
+				}
+				r, err := gowarc.Open(filepath.Join(out, name), gowarc.ReaderConfig{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testcheck.Close(t, r)
+				var infoID, got string
+				for rec, err := range r.Records() {
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer testcheck.Close(t, rec)
+					h := rec.WarcRecord.WarcHeader()
+					if infoID == "" {
+						if rec.WarcRecord.Type() != gowarc.Warcinfo || h.Get(gowarc.WarcFilename) != filepath.Base(name) {
+							t.Fatalf("wrong warcinfo for %s", name)
+						}
+						infoID = rec.WarcRecord.RecordId()
+						continue
+					}
+					if h.GetId(gowarc.WarcWarcinfoID) != infoID {
+						t.Fatalf("wrong warcinfo link for %s", name)
+					}
+					got += strings.TrimPrefix(h.Get(gowarc.WarcTargetURI), "https://example.org/")
+				}
+				if got != want {
+					t.Fatalf("%s got %q want %q", name, got, want)
+				}
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, append(args[:len(args)-1], "--concurrent-writers=1", "--file-size=0")...); err == nil {
+				t.Fatal("shared writer reused identity output")
+			}
+		})
+	}
+}
+
+func TestRedupeIdentityCollision(t *testing.T) {
+	out := t.TempDir()
+	args := []string{"redupe", "--one-to-one", "--output-dir", out, "--index-dir", t.TempDir()}
+	for i := range 2 {
+		path := filepath.Join(t.TempDir(), "same.warc")
+		if err := os.WriteFile(path, resourceBytes(i), 0600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, path)
+	}
+	if err := executeCaptureCommand(t, append(args, "--audit")...); err == nil || !strings.Contains(err.Error(), "filename collision") {
+		t.Fatalf("preview missed filename collision: %v", err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "same.warc") {
+		t.Fatalf("expected filename collision, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "2022")); !os.IsNotExist(err) {
+		t.Fatalf("published conflicting outputs: %v", err)
+	}
+}
+
+func TestRedupeIdentityAliasHooks(t *testing.T) {
+	dir, out := t.TempDir(), t.TempDir()
+	for _, name := range []string{"a.warc", "b.warc"} {
+		if err := os.WriteFile(filepath.Join(dir, name), resourceBytes(1), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	log := filepath.Join(t.TempDir(), "hooks")
+	t.Setenv("HOOK_LOG", log)
+	hook := testhook.Executable(t, "log-output")
+	if err := executeCaptureCommand(t, "redupe", "--one-to-one", "--output-dir", out, "--index-dir", t.TempDir(), "--open-output-file-hook", hook, "--close-output-file-hook", hook, dir); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"a.warc", "b.warc"} {
+		for _, kind := range []string{"OpenOutputFile", "CloseOutputFile"} {
+			if strings.Count(string(data), kind+" "+filepath.Join(dir, name)+"\n") != 1 {
+				t.Fatalf("unexpected hook calls: %s", data)
+			}
+		}
+	}
+	r, err := gowarc.Open(filepath.Join(out, "2022", "b.warc.gz"), gowarc.ReaderConfig{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, r)
+	info, err := r.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, info)
+	if info.WarcRecord.Type() != gowarc.Warcinfo {
+		t.Fatal("missing warcinfo")
+	}
+	if _, err := r.Next(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected only warcinfo in alias file, got %v", err)
+	}
+}
+
+func TestRedupeAnchoredPreviewAndRewrite(t *testing.T) {
+	for _, tc := range []struct{ spec, anchor, boundary, first, second string }{
+		{"P3M", "2020-02-01", "2022-02-01T00:00:00", "2021-11", "2022-02"},
+		{"PT1H30M", "2022-01-01T00:15:00", "2022-01-01T00:15:00", "2021-12-31T224500", "2022-01-01T001500"},
+		{"P1MT1H", "2022-01-01T00:00:00", "2022-02-01T01:00:00", "2022-01-01T000000", "2022-02-01T010000"},
+	} {
+		t.Run(tc.spec, func(t *testing.T) {
+			input := filepath.Join(t.TempDir(), "batch.warc")
+			boundary := bytes.Replace(resourceBytes(2), []byte("2022-01-01T00:00:00"), []byte(tc.boundary), 1)
+			if err := os.WriteFile(input, append(resourceBytes(1), boundary...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out := t.TempDir()
+			args := []string{"redupe", "--interval", tc.spec, "--anchor", tc.anchor, "--one-to-one", "--output-dir", out, "--index-dir", t.TempDir(), input}
+			for _, audit := range []bool{true, false} {
+				path := filepath.Join(t.TempDir(), "report.json")
+				if err := executeCaptureCommand(t, append(args, fmt.Sprintf("--audit=%t", audit), "--report", path)...); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var report redupe.Report
+				if err := json.Unmarshal(data, &report); err != nil {
+					t.Fatal(err)
+				}
+				if report.Configuration.Interval != tc.spec || report.Configuration.Anchor != tc.anchor || len(report.Periods) != 2 {
+					t.Fatalf("unexpected report: %s", data)
+				}
+				for _, period := range []string{tc.first, tc.second} {
+					if p := report.Periods[period]; p == nil || p.Selected != 1 || p.Completed == audit {
+						t.Fatalf("unexpected %s report: %+v", period, p)
+					}
+					if !audit {
+						if _, err := os.Stat(filepath.Join(out, period, "batch.warc.gz")); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatalf("restart: %v", err)
+			}
+		})
 	}
 }

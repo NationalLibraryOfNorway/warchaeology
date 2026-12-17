@@ -10,9 +10,9 @@ import (
 	"io"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcdigest"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcdigest"
 )
 
 type StorageRefResolver interface {
@@ -159,6 +159,7 @@ func (l *Loader) load(ctx context.Context, storageRef string, seen map[string]bo
 		return nil, fmt.Errorf("revisit reference cycle or chain too deep")
 	}
 	seen[storageRef] = true
+	defer delete(seen, storageRef)
 	record, err := l.RecordLoader.RecordByStorageRef(ctx, storageRef)
 	if err != nil {
 		return nil, err
@@ -175,7 +176,11 @@ func (l *Loader) load(ctx context.Context, storageRef string, seen map[string]bo
 			if record.Type() != gowarc.Response || !http || len(seen) == 1 || record.WarcHeader().Get(gowarc.WarcTruncated) != "" {
 				return nil, errors.Join(fmt.Errorf("expected a complete HTTP response donor for the revisit"), record.Close())
 			}
-			capture.Mct = cdx.MediaType(block.HttpHeader().Get("Content-Type"))
+			headers := block.HttpHeader()
+			if headers == nil {
+				return nil, errors.Join(fmt.Errorf("invalid HTTP response headers in donor record %s", record.RecordId()), record.Close())
+			}
+			capture.Mct = cdx.MediaType(headers.Get("Content-Type"))
 			*terminal = capture
 		}
 		return record, nil
@@ -216,7 +221,7 @@ func (l *Loader) load(ctx context.Context, storageRef string, seen map[string]bo
 	case id != "":
 		target, err = l.CaptureByID(ctx, id)
 	case l.TargetCaptures != nil && uri != "" && !date.IsZero() && digest != "":
-		target, err = l.captureByTarget(ctx, uri, date, digest, terminal != nil)
+		target, err = l.captureByTarget(ctx, revisitTarget{uri: uri, date: date}, digest, terminal != nil, seen)
 	default:
 		return nil, fmt.Errorf("revisit requires a record ID or an exact target URI, date and payload digest")
 	}
@@ -236,19 +241,7 @@ func (l *Loader) load(ctx context.Context, storageRef string, seen map[string]bo
 		}
 	}()
 	if digest != "" {
-		if err := donor.Block().Cache(); err != nil {
-			return nil, err
-		}
-		var body io.Reader
-		if payload, ok := donor.Block().(gowarc.PayloadBlock); ok {
-			body, err = payload.PayloadBytes()
-		} else {
-			body, err = donor.Block().RawBytes()
-		}
-		if err != nil {
-			return nil, err
-		}
-		if err = warcdigest.Verify(digest, body); err != nil {
+		if err = verifyPayloadDigest(donor, digest); err != nil {
 			return nil, err
 		}
 	}
@@ -260,50 +253,107 @@ func (l *Loader) load(ctx context.Context, storageRef string, seen map[string]bo
 	return ReconstructIdentical(record, donor)
 }
 
-func (l *Loader) captureByTarget(ctx context.Context, uri string, date time.Time, digest string, pywb bool) (*cdx.Capture, error) {
-	choice := captureChoice{target: "revisit target"}
-	matchedDigest := false
-	var verifyErr error
-	err := l.TargetCaptures(ctx, uri, date, func(c *cdx.Capture) error {
+func verifyPayloadDigest(record gowarc.WarcRecord, digest string) error {
+	block := record.Block()
+	if err := block.Cache(); err != nil {
+		return err
+	}
+	var body io.Reader
+	var err error
+	if payload, ok := block.(gowarc.PayloadBlock); ok {
+		body, err = payload.PayloadBytes()
+	} else {
+		body, err = block.RawBytes()
+	}
+	if err != nil {
+		return err
+	}
+	return warcdigest.Verify(digest, body)
+}
+
+func eligibleRevisitDonor(recordType string, pywb bool) bool {
+	return recordType == "response" || recordType == "revisit" || !pywb && recordType == "resource"
+}
+
+func (l *Loader) captureByTarget(ctx context.Context, target revisitTarget, digest string, pywb bool, seen map[string]bool) (*cdx.Capture, error) {
+	var candidates []*cdx.Capture
+	err := l.TargetCaptures(ctx, target.uri, target.date, func(c *cdx.Capture) error {
 		// Native captures can carry the exact date. CDXJ generally
 		// provides only a timestamp truncated to the second.
-		if verifyErr != nil || (pywb && c.GetSrt() != "" && c.GetSrt() != "response" && c.GetSrt() != "revisit") {
+		if c.GetSrt() != "" && !eligibleRevisitDonor(c.GetSrt(), pywb) {
 			return nil
 		}
 		actual := c.GetSts().AsTime()
-		label := c.GetDig()
-		if actual.Nanosecond() == 0 || (pywb && c.GetSrt() == "") {
+		if actual.Nanosecond() == 0 || c.GetSrt() == "" {
 			record, err := l.RecordLoader.RecordByStorageRef(WithCapture(ctx, c), c.GetRef())
 			if err != nil {
-				verifyErr = err
-				return nil
+				return err
 			}
-			header := record.WarcHeader()
-			actual, err = header.GetTime(gowarc.WarcDate)
-			if physical := header.Get(gowarc.WarcPayloadDigest); physical != "" {
-				label = physical
+			eligible := eligibleRevisitDonor(record.Type().String(), pywb)
+			if eligible {
+				actual, err = record.WarcHeader().GetTime(gowarc.WarcDate)
 			}
-			eligible := !pywb || record.Type() == gowarc.Response || record.Type() == gowarc.Revisit
-			if verifyErr = errors.Join(err, record.Close()); verifyErr != nil || !eligible {
-				return nil
+			if err := errors.Join(err, record.Close()); err != nil || !eligible {
+				return err
 			}
 		}
-		if !actual.Equal(date) {
-			return nil
-		}
-		matches := pywb && warcdigest.Equal(digest, label)
-		if matches && !matchedDigest {
-			// As with the indexed lookup, prefer matches for the known digest.
-			choice = captureChoice{target: choice.target}
-			matchedDigest = true
-		}
-		if matches == matchedDigest {
-			choice.add(ctx, l.RecordLoader, c)
+		if actual.Equal(target.date) {
+			candidates = append(candidates, c)
 		}
 		return nil
 	})
-	if err = errors.Join(err, verifyErr, choice.err); err != nil {
+	if err != nil || len(candidates) == 0 {
 		return nil, err
+	}
+	if len(candidates) == 1 {
+		return candidates[0], nil // The caller verifies the sole donor when it loads it.
+	}
+
+	// Wait until the catalogue scan releases its read lock. A competing
+	// revisit may need a recursive catalogue lookup to find its payload.
+	choice := captureChoice{target: "revisit target"}
+	var mismatch error
+	var cycle bool
+	for _, c := range candidates {
+		if seen[c.GetRef()] {
+			cycle = true
+			continue
+		}
+		var physical *cdx.Capture
+		var terminal **cdx.Capture
+		if pywb {
+			terminal = &physical
+		}
+		record, err := l.load(WithCapture(ctx, c), c.GetRef(), seen, terminal, &target)
+		if err == nil {
+			eligible := eligibleRevisitDonor(record.Type().String(), pywb)
+			if eligible {
+				err = verifyPayloadDigest(record, digest)
+			}
+			if closeErr := record.Close(); closeErr != nil {
+				return nil, errors.Join(err, closeErr)
+			}
+			if !eligible {
+				continue
+			}
+		}
+		if errors.Is(err, warcdigest.ErrMismatch) {
+			mismatch = err
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		choice.add(ctx, l.RecordLoader, c)
+		if choice.err != nil {
+			return nil, choice.err
+		}
+	}
+	if choice.first == nil {
+		if mismatch == nil && cycle {
+			return nil, fmt.Errorf("revisit reference cycle")
+		}
+		return nil, mismatch
 	}
 	return choice.first, nil
 }

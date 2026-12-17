@@ -15,8 +15,8 @@ import (
 	"strings"
 
 	"github.com/blevesearch/bleve/v2"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/fulltext"
 )
 
 const backupFormat = "warchaeology-backup-v1\n"

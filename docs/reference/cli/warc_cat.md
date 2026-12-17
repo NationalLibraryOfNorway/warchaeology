@@ -25,7 +25,7 @@ warc cat -n4 -P file1.warc.gz | feh -
 ```
   -z, --compress[=true|false]            compress output (per record)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
-  -f, --force[=true|false]               continue iterating even when record read errors occur
+  -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
       --ftp-pool-size int32              size of the FTP connection pool (default 1)
   -w, --header[=true|false]              show WARC header
   -h, --help[=true|false]                help for cat
@@ -55,6 +55,7 @@ warc cat -n4 -P file1.warc.gz | feh -
                                              200-300    - records with response codes between 200 (inclusive) and 300 (exclusive)
                                              500-    - response codes from 500 and above
                                              -400    - all response codes below 400
+      --sequential-gzip[=true|false]     read gzip members as one decompressed WARC stream (uncompressed positions, incompatible with nonzero --offset). --limit and --nth can skip gzip trailer checks
       --source-file-list string          path to a file listing input paths, one per line
       --strict[=true|false]              fail on the first validation error
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz])
@@ -74,4 +75,3 @@ warc cat -n4 -P file1.warc.gz | feh -
 ### SEE ALSO
 
 * [warc](warc.md)     - A tool for handling warc files
-

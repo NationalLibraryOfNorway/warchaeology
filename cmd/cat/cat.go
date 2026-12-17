@@ -9,16 +9,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filter"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -48,6 +47,7 @@ type CatOptions struct {
 	recordNum         int
 	recordCount       int
 	force             bool
+	sequentialGzip    bool
 	compress          bool
 	continueOnError   bool
 	filter            *filter.RecordFilter
@@ -80,6 +80,7 @@ func (f CatFlags) AddFlags(cmd *cobra.Command) {
 	f.FileWalkerFlags.AddFlags(cmd)
 	f.FilterFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
+	f.WarcIteratorFlags.AddSequentialGzip(cmd)
 	f.WarcRecordOptionFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
 
@@ -128,11 +129,12 @@ func (f CatFlags) ToOptions() (*CatOptions, error) {
 		recordCount:       f.WarcIteratorFlags.Limit(),
 		recordNum:         f.WarcIteratorFlags.RecordNum(),
 		force:             f.WarcIteratorFlags.Force(),
+		sequentialGzip:    f.WarcIteratorFlags.SequentialGzip(),
 		filter:            filter,
 		continueOnError:   f.ErrorFlags.ContinueOnError(),
 		compress:          f.Compress(),
 		writer:            writer,
-		warcRecordOptions: f.WarcRecordOptionFlags.ToWarcRecordOptions(),
+		warcRecordOptions: f.WarcRecordOptionFlags.FullReadOptions(),
 	}
 
 	o.fileWalker, err = f.FileWalkerFlags.ToFileWalker()
@@ -156,16 +158,12 @@ warc cat file1.warc.gz
 
 # Pipe the payload of the 4th record into the image viewer feh
 warc cat -n4 -P file1.warc.gz | feh -`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			o, err := flags.ToOptions()
 			if err != nil {
 				return err
 			}
-			defer func() {
-				if err := o.Close(); err != nil {
-					slog.Error("Close options", "error", err)
-				}
-			}()
+			defer func() { runErr = errors.Join(runErr, o.Close()) }()
 			err = o.Complete(cmd, args)
 			if err != nil {
 				return err
@@ -211,61 +209,51 @@ func (o *CatOptions) Validate() error {
 func (o *CatOptions) Run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-
-	// The callback consumes each member synchronously.
-	o.fileWalker.WaitForReaders = func() {}
-	for _, path := range o.paths {
-		err := o.fileWalker.Walk(ctx, path, func(fs afero.Fs, path string, err error) error {
-			if err != nil {
-				return err
-			}
-
-			err = o.handleFile(ctx, fs, path)
-			if err != nil {
-				if !o.continueOnError {
-					cancel()
-				}
-				if recordErr, ok := errors.AsType[warc.RecordError](err); ok {
-					slog.Error(recordErr.Error(), "path", path, "offset", recordErr.Offset())
-				} else {
-					slog.Error(err.Error(), "path", path)
-				}
-			}
-
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return o.fileWalker.ProcessInputs(ctx, o.paths, 0, o.continueOnError, o.handleFile)
 }
 
 // handleFile reads a WARC file and writes the content to stdout
-func (o *CatOptions) handleFile(ctx context.Context, fs afero.Fs, path string) error {
+func (o *CatOptions) handleFile(ctx context.Context, fs afero.Fs, path string) (resultErr error) {
 	f, err := fs.Open(path)
 	if err != nil {
 		return err
 	}
-	warcFileReader, err := gowarc.NewWarcFileReaderFromStream(f, o.offset, o.warcRecordOptions...)
+	warcFileReader, err := warc.NewReader(f, o.offset, o.force, o.sequentialGzip, o.warcRecordOptions...)
 	if err != nil {
-		return err
+		return errors.Join(err, f.Close())
 	}
 	defer func() {
-		_ = warcFileReader.Close()
+		resultErr = errors.Join(resultErr, warcFileReader.Close())
 	}()
 
-	raw := warc.Records(ctx, warcFileReader, o.force, path)
+	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), warc.LogRecovery(path), nil)
 
 	records := warc.Compose(raw, o.filter, o.recordNum, o.recordCount)
+	var stream *gowarc.Writer
+	if o.compress && o.writer.complete() {
+		stream, err = gowarc.NewWriter(os.Stdout, gowarc.WriterConfig{Compression: gowarc.Gzip})
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if err := stream.Close(); err != nil && !errors.Is(resultErr, err) {
+				resultErr = errors.Join(resultErr, err)
+			}
+		}()
+	}
 	for record, err := range records {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(err, ctx.Err(), record.Close())
 		}
 		if err != nil {
 			return warc.ErrorFrom(record, err)
 		}
-		if err := o.handleRecord(os.Stdout, record); err != nil {
+		if stream != nil {
+			_, err = stream.Write(record.WarcRecord)
+		} else {
+			err = o.handleRecord(os.Stdout, record)
+		}
+		if err = errors.Join(err, record.Close()); err != nil {
 			return warc.ErrorFrom(record, err)
 		}
 	}
@@ -273,7 +261,9 @@ func (o *CatOptions) handleFile(ctx context.Context, fs afero.Fs, path string) e
 }
 
 func (o *CatOptions) handleRecord(w io.Writer, record gowarc.Record) (resultErr error) {
-	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
+	if o.writer.showProtocolHeader != o.writer.showPayload && (warc.RawFallback(record.Validation) || warc.UnparsedHTTP(record.WarcRecord)) {
+		return errors.New("cannot extract protocol headers or decoded payload from an unparsed block")
+	}
 	if o.compress {
 		gw := gzip.NewWriter(w)
 		defer func() { resultErr = errors.Join(resultErr, gw.Close()) }()
@@ -290,8 +280,20 @@ type writer struct {
 
 const CRLF = "\r\n"
 
-// writeWarcRecord writes a WARC record to the writer
+func (c *writer) complete() bool {
+	return c.showWarcHeader && c.showProtocolHeader && c.showPayload
+}
+
 func (c *writer) writeWarcRecord(w io.Writer, warcRecord gowarc.WarcRecord) error {
+	if c.complete() {
+		_, err := gowarc.WriteRecord(w, warcRecord)
+		return err
+	}
+	if c.showProtocolHeader && !c.showPayload {
+		if _, ok := warcRecord.Block().(gowarc.ProtocolHeaderBlock); !ok {
+			return errors.New("record has no protocol header")
+		}
+	}
 	if c.showWarcHeader {
 		// Write WARC record version
 		_, err := fmt.Fprintf(w, "%v%s", warcRecord.Version(), CRLF)
@@ -312,7 +314,7 @@ func (c *writer) writeWarcRecord(w io.Writer, warcRecord gowarc.WarcRecord) erro
 		}
 	}
 
-	if c.showProtocolHeader {
+	if c.showProtocolHeader && !c.showPayload {
 		if headerBlock, ok := warcRecord.Block().(gowarc.ProtocolHeaderBlock); ok {
 			_, err := w.Write(headerBlock.ProtocolHeaderBytes())
 			if err != nil {
@@ -322,7 +324,7 @@ func (c *writer) writeWarcRecord(w io.Writer, warcRecord gowarc.WarcRecord) erro
 	}
 
 	if c.showPayload {
-		if payloadBlock, ok := warcRecord.Block().(gowarc.PayloadBlock); ok {
+		if payloadBlock, ok := warcRecord.Block().(gowarc.PayloadBlock); ok && !c.showProtocolHeader {
 			reader, err := payloadBlock.PayloadBytes()
 			if err != nil {
 				return fmt.Errorf("failed to read payload: %w", err)

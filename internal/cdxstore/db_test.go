@@ -14,10 +14,13 @@ import (
 	"testing"
 	"time"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/api"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/dgraph-io/badger/v4"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/api"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -58,8 +61,8 @@ func TestBackendContract(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			c := func(source, key, id string) *index.Capture {
-				return &index.Capture{
+			c := func(source, key, id string) *cdx.Capture {
+				return &cdx.Capture{
 					Source:   source,
 					Uri:      "https://example.com/",
 					Ssu:      key,
@@ -87,7 +90,7 @@ func TestBackendContract(t *testing.T) {
 			count := func(want int) {
 				t.Helper()
 				n := 0
-				if e := db.Scan(ctx, "", "", func(_ *index.Capture) error { n++; return nil }); e != nil {
+				if e := db.Scan(ctx, "", "", func(_ *cdx.Capture) error { n++; return nil }); e != nil {
 					t.Fatal(e)
 				}
 				if n != want {
@@ -109,12 +112,12 @@ func TestBackendContract(t *testing.T) {
 			if ref, e := db.GetStorageRef(ctx, "one"); e != nil || ref != "" {
 				t.Fatalf("stale ID: %q, %v", ref, e)
 			}
-			q, e := index.ParseQuery(map[string][]string{"url": {"https://example.com/changed"}, "sort": {"closest"}, "closest": {"2020"}})
+			q, e := cdx.ParseQuery(map[string][]string{"url": {"https://example.com/changed"}, "sort": {"closest"}, "closest": {"2020"}})
 			if e != nil {
 				t.Fatal(e)
 			}
 			n := 0
-			if _, e = q.Run(ctx, db, func(c *index.Capture) error {
+			if _, e = q.Run(ctx, db, func(c *cdx.Capture) error {
 				n++
 				if c.GetRef() == "" {
 					t.Error("sort lost storage reference")
@@ -203,7 +206,7 @@ func TestSameFileIDOccurrences(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, offset := range []int64{0, 100} {
-		c := &index.Capture{
+		c := &cdx.Capture{
 			Source: "source",
 			Ssu:    "example)/",
 			Sts:    timestamppb.New(time.Now()),
@@ -222,7 +225,7 @@ func TestSameFileIDOccurrences(t *testing.T) {
 		t.Fatal("same-file ID collision was overwritten")
 	}
 	var n int
-	if err := db.CapturesByID(ctx, "duplicate", func(_ *index.Capture) error { n++; return nil }); err != nil {
+	if err := db.CapturesByID(ctx, "duplicate", func(_ *cdx.Capture) error { n++; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if n != 2 {
@@ -237,7 +240,7 @@ func TestLegacyCatalogueRevisitLookup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &index.Capture{Uri: "https://example.org/", Ssu: "stored-post-key", Sts: timestamppb.Now(), Source: "donor.warc", Ref: "warcfile:donor.warc#0"}
+	c := &cdx.Capture{Uri: "https://example.org/", Ssu: "stored-post-key", Sts: timestamppb.Now(), Source: "donor.warc", Ref: "warcfile:donor.warc#0"}
 	if err := db.WriteCapture(ctx, c); err != nil {
 		t.Fatal(err)
 	}
@@ -268,13 +271,13 @@ func TestURIRecordIDIsExact(t *testing.T) {
 	}
 	defer testcheck.Close(t, d)
 	for i, id := range []string{"https://records.example/id", "https://records.example/id/nested"} {
-		c := &index.Capture{Ssu: "com,example)/", Rid: id, Offset: int64(i), Sts: timestamppb.New(time.Now())}
+		c := &cdx.Capture{Ssu: "com,example)/", Rid: id, Offset: int64(i), Sts: timestamppb.New(time.Now())}
 		if e = d.WriteCapture(ctx, c); e != nil {
 			t.Fatal(e)
 		}
 	}
 	n := 0
-	if e = d.CapturesByID(ctx, "https://records.example/id", func(c *index.Capture) error {
+	if e = d.CapturesByID(ctx, "https://records.example/id", func(c *cdx.Capture) error {
 		n++
 		if c.GetRid() != "https://records.example/id" {
 			t.Fatal(c.GetRid())
@@ -316,7 +319,7 @@ func TestReindexSameOffsetPreservesCaptureCount(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"source.warc", "archive/source.warc"} {
-			capture := &index.Capture{
+			capture := &cdx.Capture{
 				Uri: "https://example.org/", Ssu: "org,example)/",
 				Filename: name, Source: source, Sts: timestamppb.New(time.Unix(100, 0)),
 			}
@@ -329,7 +332,7 @@ func TestReindexSameOffsetPreservesCaptureCount(t *testing.T) {
 		}
 	}
 	stats, err := db.Stats(t.Context())
-	if err != nil || stats["captures"] != int64(2) {
+	if err != nil || stats.Captures != int64(2) {
 		t.Fatalf("stats = %v, error = %v", stats, err)
 	}
 	rows := 0
@@ -369,7 +372,7 @@ func TestInterruptedResetRecovery(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := &index.Capture{Uri: "https://example.org/", Ssu: "org,example)/", Filename: source, Source: source, Sts: timestamppb.Now()}
+		c := &cdx.Capture{Uri: "https://example.org/", Ssu: "org,example)/", Filename: source, Source: source, Sts: timestamppb.Now()}
 		if err = db.WriteCapture(fileCtx, c); err != nil {
 			t.Fatal(err)
 		}
@@ -414,7 +417,7 @@ func TestInterruptedResetRecovery(t *testing.T) {
 	if rev, err := db.TextRevision(ctx); err != nil || rev == "" {
 		t.Fatalf("revision=%q error=%v", rev, err)
 	}
-	if err = db.Scan(ctx, "", "", func(*index.Capture) error { return errors.New("capture survived reset") }); err != nil {
+	if err = db.Scan(ctx, "", "", func(*cdx.Capture) error { return errors.New("capture survived reset") }); err != nil {
 		t.Fatal(err)
 	}
 	write()
@@ -453,4 +456,307 @@ func TestReadOnlyLock(t *testing.T) {
 	blocked(false)
 	testcheck.Close(t, second)
 	testcheck.Close(t, open(false))
+}
+
+func TestLegacyInlineAndOverflowCoexist(t *testing.T) {
+	ctx := t.Context()
+	d, err := Open(ctx, Options{Dir: t.TempDir(), Format: badgerFormat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, d)
+	key := "com,example)/" + strings.Repeat("x", InlineURLKeyLimit)
+	legacy := &cdx.Capture{Ssu: key, Uri: "https://example.com/", Sts: timestamppb.New(time.Unix(100, 0)), Filename: "f.warc", Rid: "old", Ref: "old"}
+	raw, err := storagecodec.Encode(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reproduce the previous native writer: a 60,013-byte URL fits Badger inline.
+	err = d.kv.(*badgerKV).db.Update(func(tx *badger.Txn) error {
+		if err := tx.Set([]byte(captureKey(legacy)), raw); err != nil {
+			return err
+		}
+		return tx.Set([]byte(countKey), []byte("1"))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Capabilities().Format != formatVersion {
+		t.Fatal("old catalogue marked as upgraded")
+	}
+	newer := proto.CloneOf(legacy)
+	newer.Sts = timestamppb.New(time.Unix(101, 0))
+	newer.Rid = "new"
+	newer.Ref = "new"
+	if err := d.WriteCapture(ctx, newer); err != nil {
+		t.Fatal(err)
+	}
+	var inlineIDs []string
+	if err := d.ScanInline(ctx, "", "", func(c *cdx.Capture) error { inlineIDs = append(inlineIDs, c.Rid); return nil }); err != nil || strings.Join(inlineIDs, ",") != "old" {
+		t.Fatalf("legacy inline scan: %v, %v", inlineIDs, err)
+	}
+	visits := func(c *cdx.Capture) error {
+		if c.GetRid() != "new" || c.GetSsu() != key {
+			return errors.New("incorrect target capture")
+		}
+		return nil
+	}
+	got, err := d.CaptureByID(ctx, "new")
+	if err != nil || got == nil || visits(got) != nil {
+		t.Fatalf("ID lookup failed: %v", err)
+	}
+	count := 0
+	if err := d.VisitCapturesByTarget(ctx, newer.Uri, newer.Sts.AsTime(), func(c *cdx.Capture) error { count++; return visits(c) }); err != nil || count != 1 {
+		t.Fatalf("revisit candidate count %d, error %v", count, err)
+	}
+	scan := func() {
+		var ids []string
+		q := cdx.Query{Key: key, Lower: key + " ", Upper: key + "!", Order: "reverse"}
+		if err := d.ScanOrdered(ctx, q, func(c *cdx.Capture) error { ids = append(ids, c.Rid); return nil }); err != nil || strings.Join(ids, ",") != "new,old" {
+			t.Fatalf("mixed ordered scan: %v %v", ids, err)
+		}
+	}
+	scan()
+	if err := d.WriteCapture(ctx, legacy); err != nil {
+		t.Fatal(err)
+	}
+	scan()
+	if n, err := d.count(ctx); err != nil || n != 2 {
+		t.Fatalf("legacy replacement count %d, %v", n, err)
+	}
+}
+
+func TestReportUnknownLengths(t *testing.T) {
+	db, err := Open(t.Context(), Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder cdx.RowDecoder
+	for i, length := range []string{"-", "0", "12"} {
+		row := fmt.Sprintf("org,example)/ 20250101000000 https://example.org/ text/plain 200 - - - %s %d a.warc", length, i)
+		c, err := decoder.Decode([]byte(row), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Source = fmt.Sprintf("file-%d", i)
+		c.Ref = c.Source
+		ctx, err := db.BeginFile(t.Context(), c.Source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.FinishFile(ctx, c.Source, 12, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if i == 1 {
+			continue
+		}
+		req, err := api.Parse(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := db.CreateReport(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for report.GetStatus() != schema.Report_COMPLETED {
+			if report.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+				t.Fatal(report)
+			}
+			time.Sleep(time.Millisecond)
+			report, err = db.GetReport(t.Context(), report.GetId())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		want := uint64(0)
+		if i == 2 {
+			want = 12
+		}
+		if data := report.GetData(); data.GetNrOfRecords() != uint64(i+1) || data.GetRecordLength() != want {
+			t.Errorf("report for %d captures: %v", i+1, data)
+		}
+	}
+}
+
+func TestReportCaptureCountsAcrossSortOrders(t *testing.T) {
+	db, err := Open(t.Context(), Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	for _, stamp := range []string{"20250101000000", "20250101000004", "20250102000000"} {
+		var decoder cdx.RowDecoder
+		c, err := decoder.Decode([]byte("org,example)/ "+stamp+" https://example.org/ text/plain 200 - - - 1 0 a.warc"), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, order := range []string{"", "reverse", "closest"} {
+		req, err := api.Parse(map[string][]string{"url": {"https://example.org/"}, "sort": {order}, "closest": {"20250102"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := db.CreateReport(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for r.GetStatus() != schema.Report_COMPLETED {
+			if r.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+				t.Fatal(r)
+			}
+			time.Sleep(time.Millisecond)
+			r, err = db.GetReport(t.Context(), r.GetId())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := r.GetData().GetNrOfTargetCaptures(); got != 2 {
+			t.Errorf("order %q: %d target captures, want 2", order, got)
+		}
+	}
+}
+
+func TestReportGroupsNondefaultPort(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder cdx.RowDecoder
+	for _, row := range []string{
+		"unused 20250101000000 https://example.org/ text/plain 200 - - - 1 0 a.warc",
+		"unused 20250101000001 https://example.org:8080/ text/plain 200 - - - 1 1 a.warc",
+		"unused 20250101000002 https://sub.example.org/ text/plain 200 - - - 1 2 a.warc",
+	} {
+		c, err := decoder.Decode([]byte(row), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := api.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := db.CreateReport(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for report.GetStatus() != schema.Report_COMPLETED {
+		if report.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+			t.Fatal(report)
+		}
+		time.Sleep(time.Millisecond)
+		report, err = db.GetReport(ctx, report.GetId())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if data := report.GetData(); data.GetNrOfUrls() != 2 || data.GetNrOfDomains() != 2 || data.GetNrOfTargets() != 1 || data.GetNrOfTargetCaptures() != 2 {
+		t.Fatalf("expected two URLs, two domains, one target, and two homepage captures: %+v", data)
+	}
+}
+
+func TestCanceledReportDoesNotComplete(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder cdx.RowDecoder
+	c, err := decoder.Decode([]byte("unused 20250101000000 https://example.org/ text/plain 200 - - - 1 0 a.warc"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WriteCapture(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	req, err := api.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		db.visibility.Lock()
+		report, err := db.CreateReport(ctx, req)
+		if err == nil {
+			err = db.CancelReport(ctx, report.GetId())
+		}
+		db.visibility.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(2 * time.Second)
+		for report.GetStatus() != schema.Report_COMPLETED && report.GetStatus() != schema.Report_FAILED {
+			if time.Now().After(deadline) {
+				t.Fatal(report)
+			}
+			time.Sleep(time.Millisecond)
+			report, err = db.GetReport(ctx, report.GetId())
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if report.GetStatus() != schema.Report_FAILED || !strings.Contains(report.GetError(), context.Canceled.Error()) {
+			t.Fatalf("expected report to fail with cancellation, got %v", report)
+		}
+	}
+}
+
+func TestReportCountsDistinctRegistrableTargets(t *testing.T) {
+	ctx := t.Context()
+	db, err := Open(ctx, Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	var decoder cdx.RowDecoder
+	for _, row := range []string{
+		"unused 20250101000000 https://a.amazonaws.com/ text/plain 200 - - - 1 0 a.warc",
+		"unused 20250101000001 https://bucket.s3.amazonaws.com/ text/plain 200 - - - 1 1 a.warc",
+		"unused 20250101000002 https://z.amazonaws.com/ text/plain 200 - - - 1 2 a.warc",
+	} {
+		c, err := decoder.Decode([]byte(row), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.WriteCapture(ctx, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req, err := api.Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := db.CreateReport(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for report.GetStatus() != schema.Report_COMPLETED {
+		if report.GetStatus() == schema.Report_FAILED || time.Now().After(deadline) {
+			t.Fatal(report)
+		}
+		time.Sleep(time.Millisecond)
+		report, err = db.GetReport(ctx, report.GetId())
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := report.GetData().GetNrOfTargets(); got != 2 {
+		t.Fatalf("target count = %d, want 2 (amazonaws.com and bucket.s3.amazonaws.com)", got)
+	}
 }

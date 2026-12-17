@@ -4,13 +4,12 @@
 package flag
 
 import (
-	"bufio"
 	"fmt"
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 	"github.com/spf13/viper"
 )
 
@@ -57,7 +56,13 @@ func TestURIValidationPolicy(t *testing.T) {
 						fmt.Fprintf(&raw, "%s: %s\r\n", k, v)
 					}
 					raw.WriteString("\r\n\r\n\r\n")
-					rec, _, warnings, err := gowarc.NewUnmarshaler((WarcRecordOptionFlags{}).ToWarcRecordOptions()...).Unmarshal(bufio.NewReader(strings.NewReader(raw.String())))
+					reader, err := gowarc.NewReader(strings.NewReader(raw.String()), gowarc.ReaderConfig{}, (WarcRecordOptionFlags{}).ToWarcRecordOptions()...)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer testcheck.Close(t, reader)
+					result, err := reader.Next()
+					rec, warnings := result.WarcRecord, result.Validation
 					if rec != nil {
 						defer testcheck.Close(t, rec)
 					}
@@ -81,5 +86,27 @@ func TestURIValidationPolicy(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+func TestStrictRejectsMalformedHTTP(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set(StrictValidation, true)
+	const raw = "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:example:1>\r\n" +
+		"WARC-Date: 2025-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/\r\n" +
+		"Content-Type: application/http; msgtype=response\r\nContent-Length: 24\r\n\r\nHTTP/1.1 broken\r\n\r\nhello\r\n\r\n"
+	opts := (WarcRecordOptionFlags{}).ToWarcRecordOptions()
+	reader, err := gowarc.NewReader(strings.NewReader(raw), gowarc.ReaderConfig{}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, reader)
+	result, err := reader.Next()
+	rec := result.WarcRecord
+	if rec != nil {
+		defer testcheck.Close(t, rec)
+	}
+	if err == nil || !strings.Contains(err.Error(), "http response block") {
+		t.Fatalf("expected HTTP block error, got %v", err)
 	}
 }

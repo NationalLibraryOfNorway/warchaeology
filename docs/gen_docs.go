@@ -10,7 +10,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd"
 	"github.com/spf13/cobra/doc"
 )
 

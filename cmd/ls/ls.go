@@ -7,17 +7,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filter"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/workerpool"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -43,9 +41,9 @@ The following fields are supported:
 	k - checksum
 	m - document mime type
 	s - http response code
-	S - record size
+	S - record size (uncompressed bytes for --sequential-gzip on gzip input)
 	T - record type
-	V - offset
+	V - offset (uncompressed bytes for --sequential-gzip on gzip input)
 
 A number after the field letter restricts the field length. By adding a + or - sign before the number the field is padded to have the exact length. + is right aligned and - is left aligned.`
 )
@@ -60,6 +58,7 @@ type ListOptions struct {
 	recordNum         int
 	recordCount       int
 	force             bool
+	sequentialGzip    bool
 	concurrency       int
 	continueOnError   bool
 	filter            *filter.RecordFilter
@@ -92,6 +91,7 @@ func (f ListFlags) AddFlags(cmd *cobra.Command) {
 	f.FileWalkerFlags.AddFlags(cmd)
 	f.FilterFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
+	f.WarcIteratorFlags.AddSequentialGzip(cmd)
 	f.WarcRecordOptionFlags.AddFlags(cmd)
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
@@ -126,9 +126,11 @@ func (f ListFlags) ToListOptions() (*ListOptions, error) {
 		return nil, fmt.Errorf("failed to read from source file: %w", err)
 	}
 
-	opts := f.WarcRecordOptionFlags.ToWarcRecordOptions()
-	if !f.WarcRecordOptionFlags.StrictValidation() && !fieldsNeedParsedBlock(f.Fields()) {
-		opts = append(opts, gowarc.WithSkipParseBlock())
+	var opts []gowarc.WarcRecordOption
+	if !f.WarcRecordOptionFlags.StrictValidation() && !fieldsNeedParsedBlock(f.Fields()) && !filter.NeedsBlock() {
+		opts = append(f.WarcRecordOptionFlags.ToWarcRecordOptions(), gowarc.WithHeaderOnly())
+	} else {
+		opts = f.WarcRecordOptionFlags.FullReadOptions()
 	}
 
 	var writer Writer
@@ -147,6 +149,7 @@ func (f ListFlags) ToListOptions() (*ListOptions, error) {
 		recordNum:         f.WarcIteratorFlags.RecordNum(),
 		recordCount:       f.WarcIteratorFlags.Limit(),
 		force:             f.WarcIteratorFlags.Force(),
+		sequentialGzip:    f.WarcIteratorFlags.SequentialGzip(),
 		concurrency:       f.ConcurrencyFlags.Concurrency(),
 		filter:            filter,
 		continueOnError:   f.ErrorFlags.ContinueOnError(),
@@ -170,16 +173,12 @@ func NewCmdList() *cobra.Command {
 		Use:   "ls FILE/DIR ...",
 		Short: "List WARC record fields",
 		Long:  `List information about WARC records`,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			o, err := flags.ToListOptions()
 			if err != nil {
 				return err
 			}
-			defer func() {
-				if err := o.Close(); err != nil {
-					slog.Error("Close options", "error", err)
-				}
-			}()
+			defer func() { runErr = errors.Join(runErr, o.Close()) }()
 			if err := o.Complete(cmd, args); err != nil {
 				return err
 			}
@@ -216,56 +215,27 @@ func (o *ListOptions) Validate() error {
 func (o *ListOptions) Run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
-
-	workerPool := workerpool.New(ctx, o.concurrency)
-	o.fileWalker.WaitForReaders = workerPool.Wait
-	defer workerPool.CloseWait()
-
-	for _, path := range o.paths {
-		err := o.fileWalker.Walk(ctx, path, func(fs afero.Fs, path string, err error) error {
-			if err != nil {
-				return err
-			}
-
-			return workerPool.Submit(func() {
-				err := o.handleFile(ctx, fs, path)
-				if err != nil {
-					if !o.continueOnError {
-						cancel()
-					}
-					if recordErr, ok := errors.AsType[warc.RecordError](err); ok {
-						slog.Error(recordErr.Error(), "path", path, "offset", recordErr.Offset())
-					} else {
-						slog.Error(err.Error(), "path", path)
-					}
-				}
-			})
-		})
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return o.fileWalker.ProcessInputs(ctx, o.paths, o.concurrency, o.continueOnError, o.handleFile)
 }
 
 // listFile reads a warc file and writes the records to the output
-func (o *ListOptions) handleFile(ctx context.Context, fs afero.Fs, path string) error {
+func (o *ListOptions) handleFile(ctx context.Context, fs afero.Fs, path string) (resultErr error) {
 	f, err := fs.Open(path)
 	if err != nil {
 		return err
 	}
-	warcFileReader, err := gowarc.NewWarcFileReaderFromStream(f, o.offset, o.warcRecordOptions...)
+	warcFileReader, err := warc.NewReader(f, o.offset, o.force, o.sequentialGzip, o.warcRecordOptions...)
 	if err != nil {
-		return err
+		return errors.Join(err, f.Close())
 	}
-	defer func() { _ = warcFileReader.Close() }()
+	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
 
-	raw := warc.Records(ctx, warcFileReader, o.force, path)
+	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), warc.LogRecovery(path), nil)
 
 	records := warc.Compose(raw, o.filter, o.recordNum, o.recordCount)
 	for record, err := range records {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return errors.Join(err, ctx.Err(), record.Close())
 		}
 		if err != nil {
 			return warc.ErrorFrom(record, err)

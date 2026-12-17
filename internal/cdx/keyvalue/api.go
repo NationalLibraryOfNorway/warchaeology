@@ -11,8 +11,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -36,7 +36,7 @@ func (ir IdResponse) GetError() error {
 }
 
 // Assert IdResponse implements the index.IdResponse interface.
-var _ index.IdResponse = IdResponse{}
+var _ cdx.IdResponse = IdResponse{}
 
 // CdxResponse implements the index.CdxResponse interface.
 type CdxResponse struct {
@@ -80,7 +80,7 @@ func (cr CdxResponse) MarshalJSON() ([]byte, error) {
 }
 
 // Assert CdxResponse implements the index.CdxResponse interface.
-var _ index.CdxResponse = CdxResponse{}
+var _ cdx.CdxResponse = CdxResponse{}
 
 // FileInfoResponse implements the index.FileInfoResponse interface.
 type FileInfoResponse struct {
@@ -97,7 +97,7 @@ func (fir FileInfoResponse) GetError() error {
 }
 
 // Assert FileInfoResponse implements the index.FileInfoResponse interface.
-var _ index.FileInfoResponse = FileInfoResponse{}
+var _ cdx.FileInfoResponse = FileInfoResponse{}
 
 // ReportResponse implements the index.ReportResponse interface.
 type ReportResponse struct {
@@ -114,10 +114,10 @@ func (rr ReportResponse) GetError() error {
 }
 
 // Assert ReportResponse implements the index.ReportResponse interface.
-var _ index.ReportResponse = ReportResponse{}
+var _ cdx.ReportResponse = ReportResponse{}
 
 type DebugRequest struct {
-	index.Request
+	cdx.Request
 
 	Key string
 }

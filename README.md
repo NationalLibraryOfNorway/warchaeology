@@ -18,6 +18,8 @@ The installer verifies the release checksum.
 
 ## Usage
 
+[Choose a command for validation, audit, conversion, repair, recovery, or deduplication](docs/index.md#choose-a-command).
+
 ### Inspect and validate
 
 ```sh
@@ -153,11 +155,11 @@ present. Restore recovers both. Keep the original WARC and WACZ files separately
 
 ### Repair WARC records
 
-`--repair` (`-R`) rewrites recoverable records into new WARC files:
+`warc repair` writes corrected records and can still report the original input defect.
 
 ```sh
 mkdir -p repaired
-warc convert warc --repair --output-dir repaired capture.warc.gz
+warc repair --output-dir repaired capture.warc.gz
 warc validate --recursive repaired/
 ```
 
@@ -242,7 +244,7 @@ warc serve --index-format zipnum --zipnum-dir cluster
 
 ```sh
 # Audit revisit dependencies
-warc redupe --audit --report audit.json --recursive sources/
+warc redupe --audit --verify-payloads --index-dir working-index --report preview.json --recursive sources/
 
 # Resolve revisits and deduplicate within each year (default interval)
 warc redupe --output-dir yearly --index-dir working-index \
@@ -251,6 +253,12 @@ warc redupe --output-dir yearly --index-dir working-index \
 # Build independently replayable monthly or daily collections
 warc redupe --interval month --output-dir monthly --recursive sources/
 warc redupe --interval day --output-dir daily --recursive sources/
+
+# Build three-month collections starting in February, May, August and November
+warc redupe --interval P3M --anchor 2020-02-01 --output-dir quarters --recursive sources/
+
+# Group captures in 90-minute periods aligned to 06:15 UTC
+warc redupe --interval PT1H30M --anchor 2024-01-01T06:15:00 --output-dir batches --recursive sources/
 
 # Generate a replay index for one year
 warc index --index-file yearly/2025.cdxj yearly/2025/

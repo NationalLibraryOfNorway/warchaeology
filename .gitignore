@@ -18,9 +18,9 @@ warchaeology
 # vendor/
 /.idea/
 /.vscode/
+/.codex/
 
 /dist/
-/completions/
 
 # Docs website artifacts
 /website/node_modules/

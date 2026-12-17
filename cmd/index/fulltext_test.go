@@ -10,9 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/fulltext"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 )
 
 func TestNestedInlineTextBackfillOnCachedPackage(t *testing.T) {
@@ -58,7 +58,7 @@ func TestNestedInlineTextBackfillOnCachedPackage(t *testing.T) {
 		t.Fatalf("title missing: %+v", hit.Fields)
 	}
 	syncer := fulltext.Synchronizer{DB: db, Index: idx}
-	if !syncer.Visible(t.Context(), hit.Fields) {
+	if !syncer.Visible(t.Context(), hit) {
 		raw, err := json.Marshal(hit.Fields)
 		if err != nil {
 			t.Fatal(err)

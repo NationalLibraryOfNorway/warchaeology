@@ -34,12 +34,12 @@ warc ls FILE/DIR ... [flags]
                                              k - checksum
                                              m - document mime type
                                              s - http response code
-                                             S - record size
+                                             S - record size (uncompressed bytes for --sequential-gzip on gzip input)
                                              T - record type
-                                             V - offset
+                                             V - offset (uncompressed bytes for --sequential-gzip on gzip input)
 
                                          A number after the field letter restricts the field length. By adding a + or - sign before the number the field is padded to have the exact length. + is right aligned and - is left aligned.
-  -f, --force[=true|false]               continue iterating even when record read errors occur
+  -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
       --ftp-pool-size int32              size of the FTP connection pool (default 1)
   -h, --help[=true|false]                help for ls
       --id strings                       only process records with these record IDs; repeat the flag or use a comma-separated list
@@ -67,6 +67,7 @@ warc ls FILE/DIR ... [flags]
                                              200-300    - records with response codes between 200 (inclusive) and 300 (exclusive)
                                              500-    - response codes from 500 and above
                                              -400    - all response codes below 400
+      --sequential-gzip[=true|false]     read gzip members as one decompressed WARC stream (uncompressed positions, incompatible with nonzero --offset). --limit and --nth can skip gzip trailer checks
       --source-file-list string          path to a file listing input paths, one per line
       --strict[=true|false]              fail on the first validation error
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz])
@@ -86,4 +87,3 @@ warc ls FILE/DIR ... [flags]
 ### SEE ALSO
 
 * [warc](warc.md)     - A tool for handling warc files
-

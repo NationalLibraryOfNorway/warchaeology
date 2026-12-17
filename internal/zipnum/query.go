@@ -15,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
 )
 
 // Reader keeps the published summary open for its lifetime. Only summary line
@@ -176,16 +176,16 @@ func (r *Reader) rangeFor(lower, upper string) (int, int, error) {
 	return first, max(first, last), err
 }
 
-func (r *Reader) Scan(ctx context.Context, lower, upper string, emit func(*index.Capture) error) error {
+func (r *Reader) Scan(ctx context.Context, lower, upper string, emit func(*cdx.Capture) error) error {
 	_, e := r.scan(ctx, lower, upper, 0, 0, emit)
 	return e
 }
 
-func (r *Reader) ScanPage(ctx context.Context, lower, upper string, page, size int, emit func(*index.Capture) error) (int, error) {
+func (r *Reader) ScanPage(ctx context.Context, lower, upper string, page, size int, emit func(*cdx.Capture) error) (int, error) {
 	return r.scan(ctx, lower, upper, page, size, emit)
 }
 
-func (r *Reader) scan(ctx context.Context, lower, upper string, page, size int, emit func(*index.Capture) error) (int, error) {
+func (r *Reader) scan(ctx context.Context, lower, upper string, page, size int, emit func(*cdx.Capture) error) (int, error) {
 	first, last, e := r.rangeFor(lower, upper)
 	if e != nil {
 		return 0, e
@@ -220,7 +220,7 @@ func (r *Reader) scan(ctx context.Context, lower, upper string, page, size int, 
 	return pages, nil
 }
 
-func (r *Reader) readBlock(ctx context.Context, b blockIndex, lower, upper string, emit func(*index.Capture) error) (err error) {
+func (r *Reader) readBlock(ctx context.Context, b blockIndex, lower, upper string, emit func(*cdx.Capture) error) (err error) {
 	f, err := os.Open(filepath.Join(r.root, partDir, b.file))
 	if err != nil {
 		return err
@@ -262,7 +262,7 @@ func (r *Reader) readBlock(ctx context.Context, b blockIndex, lower, upper strin
 		if line < lower || (upper != "" && line >= upper) {
 			return nil
 		}
-		c, e := index.ParseLine(row)
+		c, e := cdx.ParseLine(row)
 		if e != nil {
 			return e
 		}

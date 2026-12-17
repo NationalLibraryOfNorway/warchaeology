@@ -17,9 +17,9 @@ import (
 	"uuid"
 
 	"github.com/dgraph-io/badger/v4"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/storagecodec"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
 )
 
 const deletedCapture = "!deleted"
@@ -35,10 +35,11 @@ type UploadResult struct {
 	Report      string      `json:"report,omitempty"`
 }
 type UploadOptions struct {
-	SkipBad bool
-	Delete  bool
-	MaxLine int
-	Reject  func(Rejection) error
+	CheckKey func(key string, line int64) (skip bool, err error)
+	SkipBad  bool
+	Delete   bool
+	MaxLine  int
+	Reject   func(Rejection) error
 }
 
 const stageKeyPrefix = "upload-stage/"
@@ -64,7 +65,25 @@ func (d *DB) removeUploadStage(ctx context.Context, name string) error {
 // versions together. Journal references permit bounded, idempotent reclamation.
 //
 // Validation, staging and publication have distinct cleanup boundaries.
-func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (result UploadResult, err error) {
+func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (UploadResult, error) {
+	if o.MaxLine == 0 {
+		o.MaxLine = 1 << 20
+	}
+	return d.upload(ctx, o, func(stage func(io.Reader) error) error { return stage(r) })
+}
+
+// ImportIndex stages a local index without the HTTP row limit. The caller
+// closes its input and runs its hooks before returning from readInput.
+// Only a successful return allows the staged rows to be published.
+func (d *DB) ImportIndex(ctx context.Context, readInput func(stage func(io.Reader) error) error, checkKey func(string, int64) (bool, error)) error {
+	if !d.IndexOnly() {
+		return errors.New("standalone index import requires an index-only catalogue")
+	}
+	_, err := d.upload(ctx, UploadOptions{CheckKey: checkKey}, readInput)
+	return err
+}
+
+func (d *DB) upload(ctx context.Context, o UploadOptions, readInput func(func(io.Reader) error) error) (result UploadResult, err error) {
 	if d.readOnly {
 		return result, ErrReadOnly
 	}
@@ -73,9 +92,6 @@ func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (result U
 		return result, err
 	}
 	defer done()
-	if o.MaxLine == 0 {
-		o.MaxLine = 1 << 20
-	}
 	dir, err := os.MkdirTemp(d.dir, ".upload-")
 	if err != nil {
 		return result, err
@@ -85,88 +101,18 @@ func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (result U
 		return result, errors.Join(err, os.Remove(dir))
 	}
 	defer func() { err = errors.Join(err, d.removeUploadStage(context.WithoutCancel(ctx), name)) }()
-	stage, err := badger.Open(badger.DefaultOptions(dir).WithLogger(nil).WithSyncWrites(false).WithMemTableSize(16 << 20).WithBlockCacheSize(8 << 20).WithValueLogFileSize(16 << 20))
+	// Keep large URL hints, dictionary entries and capture values in the value log
+	// so a single accepted row fits in a staging transaction.
+	stage, err := badger.Open(badger.DefaultOptions(dir).WithLogger(nil).WithSyncWrites(false).WithMemTableSize(16 << 20).WithValueThreshold(32 << 10).WithBlockCacheSize(8 << 20).WithValueLogFileSize(16 << 20))
 	if err != nil {
 		return result, err
 	}
 	defer func() { err = errors.Join(err, stage.Close()) }()
 	id := "upload-" + uuid.NewV7().String()
-	reader := bufio.NewReader(r)
-	line := 0
-	for {
-		raw, oversize, readErr := readUploadLine(ctx, reader, o.MaxLine)
-		if errors.Is(readErr, io.EOF) {
-			break
-		}
-		if readErr != nil {
-			return result, readErr
-		}
-		line++
-		var c *cdx.Capture
-		var e error
-		if oversize {
-			e = ErrLineTooLong
-		} else {
-			c, e = cdx.ParseIngestLine(raw)
-		}
-		if e != nil {
-			rejection := Rejection{line, e.Error()}
-			result.Rejected++
-			if o.Reject != nil {
-				if err = o.Reject(rejection); err != nil {
-					return result, err
-				}
-			}
-			if len(result.Diagnostics) < 100 {
-				result.Diagnostics = append(result.Diagnostics, rejection)
-			}
-			if !o.SkipBad {
-				return result, fmt.Errorf("line %d: %w", line, e)
-			}
-			continue
-		}
-		c.Generation = id
-		if o.Delete {
-			c.Srt = deletedCapture
-		}
-		b, e := storagecodec.Encode(c)
-		if e != nil {
-			return result, e
-		}
-		key := captureBase(c)
-		err = stage.Update(func(tx *badger.Txn) error {
-			// An exported WACZ row may carry a different spelling of the
-			// same URL. Retain it as a lookup hint, never as the upload identity.
-			stored, _, _ := bytes.Cut(raw, []byte(" "))
-			if !d.indexOnly {
-				for _, alt := range []string{string(stored), cdx.TrailingSlashKey(c.GetUri(), c.GetSsu())} {
-					if alt == "" || alt == c.GetSsu() || len(alt) > 60000 {
-						continue
-					}
-					hint := "hint/" + identity(key) + "/" + identity(alt)
-					if err := tx.Set([]byte(hint), []byte(alt)); err != nil {
-						return err
-					}
-				}
-			}
-			item, e := tx.Get([]byte(key))
-			if e == nil {
-				return item.Value(func(previous []byte) error {
-					if !bytes.Equal(previous, b) {
-						return fmt.Errorf("line %d: conflicting values for capture identity", line)
-					}
-					return nil
-				})
-			}
-			if !errors.Is(e, badger.ErrKeyNotFound) {
-				return e
-			}
-			return tx.Set([]byte(key), b)
-		})
-		if err != nil {
-			return result, err
-		}
-		result.Accepted++
+	if err := readInput(func(r io.Reader) error {
+		return d.stageUpload(ctx, stage, id, r, o, &result)
+	}); err != nil {
+		return result, err
 	}
 	if err = ctx.Err(); err != nil {
 		return result, err
@@ -201,17 +147,7 @@ func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (result U
 		return e
 	}
 	err = stage.View(func(tx *badger.Txn) error {
-		it := tx.NewIterator(badger.DefaultIteratorOptions)
-		defer it.Close()
-		for it.Seek([]byte("c/")); it.ValidForPrefix([]byte("c/")); it.Next() {
-			if e := ctx.Err(); e != nil {
-				return e
-			}
-			base := string(it.Item().Key())
-			b, e := it.Item().ValueCopy(nil)
-			if e != nil {
-				return e
-			}
+		err := scanCaptures(ctx, tx, "", "c/", "c0", dir, func(base string, b []byte) error {
 			incoming, e := decodeCapture(base, b)
 			if e != nil {
 				return e
@@ -248,7 +184,7 @@ func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (result U
 					return e
 				}
 				oldBase := captureBase(old)
-				ops = append(ops, mutation{key: oldBase + id, value: encoded}, mutation{key: "j/" + id + "/" + oldBase, value: []byte(oldBase)})
+				ops = append(ops, mutation{key: oldBase + id, value: encoded}, mutation{key: uploadJournal(id, oldBase), value: []byte(oldBase)})
 				delta--
 				if len(ops) >= 256 || batchBytes(ops) >= 1<<20 {
 					return flush()
@@ -268,13 +204,17 @@ func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (result U
 				if !exists {
 					delta++
 				}
-				ops = append(ops, mutation{key: base + id, value: b}, mutation{key: "j/" + id + "/" + base, value: []byte(base)})
+				ops = append(ops, mutation{key: base + id, value: b}, mutation{key: uploadJournal(id, base), value: []byte(base)})
 			}
 			if len(ops) >= 256 || batchBytes(ops) >= 1<<20 {
 				if e = flush(); e != nil {
 					return e
 				}
 			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 		return flush()
 	})
@@ -301,6 +241,100 @@ func (d *DB) Upload(ctx context.Context, r io.Reader, o UploadOptions) (result U
 	// this journal; the committed versions remain queryable until reclaimed.
 	_ = d.cleanUpload(context.WithoutCancel(ctx), id, true)
 	return result, nil
+}
+
+func (d *DB) stageUpload(ctx context.Context, stage *badger.DB, id string, r io.Reader, o UploadOptions, result *UploadResult) error {
+	reader := bufio.NewReader(r)
+	var decoder cdx.RowDecoder
+	line := 0
+	for {
+		raw, oversize, readErr := readUploadLine(ctx, reader, o.MaxLine)
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return readErr
+		}
+		line++
+		var c *cdx.Capture
+		var e error
+		if oversize {
+			e = ErrLineTooLong
+		} else {
+			c, e = decoder.Decode(raw, true)
+			if e == nil && c == nil {
+				continue
+			}
+		}
+		if e != nil {
+			rejection := Rejection{line, e.Error()}
+			result.Rejected++
+			if o.Reject != nil {
+				if err := o.Reject(rejection); err != nil {
+					return err
+				}
+			}
+			if len(result.Diagnostics) < 100 {
+				result.Diagnostics = append(result.Diagnostics, rejection)
+			}
+			if !o.SkipBad {
+				return fmt.Errorf("line %d: %w", line, e)
+			}
+			continue
+		}
+		if o.CheckKey != nil {
+			skip, err := o.CheckKey(c.GetSsu(), int64(line))
+			if err != nil {
+				return err
+			}
+			if skip {
+				continue
+			}
+		}
+		c.Generation = id
+		if o.Delete {
+			c.Srt = deletedCapture
+		}
+		b, e := storagecodec.Encode(c)
+		if e != nil {
+			return e
+		}
+		key := captureBase(c)
+		err := stage.Update(func(tx *badger.Txn) error {
+			// An exported WACZ row may carry a different spelling of the
+			// same URL. Retain it as a lookup hint, never as the upload identity.
+			stored, _, _ := bytes.Cut(raw, []byte{decoder.Delimiter()})
+			if !d.indexOnly {
+				for _, alt := range []string{string(stored), cdx.TrailingSlashKey(c.GetUri(), c.GetSsu())} {
+					if alt == "" || alt == c.GetSsu() {
+						continue
+					}
+					hint := "hint/" + identity(key) + "/" + identity(alt)
+					if err := tx.Set([]byte(hint), []byte(alt)); err != nil {
+						return err
+					}
+				}
+			}
+			item, e := lookupCaptureItem(tx, "", key)
+			if e == nil {
+				return item.Value(func(previous []byte) error {
+					if !bytes.Equal(previous, b) {
+						return fmt.Errorf("line %d: conflicting values for capture identity", line)
+					}
+					return nil
+				})
+			}
+			if !errors.Is(e, badger.ErrKeyNotFound) {
+				return e
+			}
+			return mutateCapture(tx, "", mutation{key: key, value: b})
+		})
+		if err != nil {
+			return err
+		}
+		result.Accepted++
+	}
+	return nil
 }
 
 func (d *DB) scanUploadHints(ctx context.Context, tx *badger.Txn, base, suffix string, match func(*cdx.Capture) error) error {
@@ -456,7 +490,7 @@ func RestoreWithFulltext(ctx context.Context, dir string, r io.Reader, textDir s
 				return fmt.Errorf("backup lacks format metadata: %w; %s", e, rebuildInstructions)
 			}
 			return item.Value(func(b []byte) error {
-				if string(b) != formatVersion {
+				if !validFormat(string(b)) {
 					return fmt.Errorf("incompatible backup format: %s", rebuildInstructions)
 				}
 				return nil
@@ -534,7 +568,7 @@ func readUploadLine(ctx context.Context, r *bufio.Reader, maximum int) ([]byte, 
 		}
 		fragment, err := r.ReadSlice('\n')
 		if !oversize {
-			if len(line)+len(fragment) > maximum+2 {
+			if maximum > 0 && len(line)+len(fragment)-2 > maximum {
 				oversize = true
 				line = nil
 			} else {
@@ -552,6 +586,6 @@ func readUploadLine(ctx context.Context, r *bufio.Reader, maximum int) ([]byte, 
 		}
 		line = bytes.TrimSuffix(line, []byte{'\n'})
 		line = bytes.TrimSuffix(line, []byte{'\r'})
-		return line, oversize || len(line) > maximum, nil
+		return line, oversize || (maximum > 0 && len(line) > maximum), nil
 	}
 }

@@ -7,7 +7,7 @@ import (
 	"compress/gzip"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -118,10 +118,6 @@ func (f *WarcWriterConfigFlags) ConcurrentWriters() int {
 	return viper.GetInt(ConcurrentWriters)
 }
 
-func (f *WarcWriterConfigFlags) FileSize() string {
-	return viper.GetString(FileSize)
-}
-
 func (f *WarcWriterConfigFlags) Compress() bool {
 	return viper.GetBool(Compress)
 }
@@ -162,21 +158,33 @@ func (f *WarcWriterConfigFlags) OneToOne() bool {
 	return viper.GetBool(OneToOne)
 }
 
+func (f *WarcWriterConfigFlags) WriterOptions() (*warcwriterconfig.WarcWriterOptions, error) {
+	size, err := SizeValue(FileSize)
+	if err != nil {
+		return nil, err
+	}
+	return &warcwriterconfig.WarcWriterOptions{
+		OneToOneWriter:        f.OneToOne(),
+		OutDir:                f.OutputDir(),
+		ConcurrentWriters:     f.ConcurrentWriters(),
+		MaxFileSize:           size,
+		Compress:              f.Compress(),
+		CompressionLevel:      f.CompressionLevel(),
+		FilePrefix:            f.FilePrefix(),
+		SubDirPattern:         f.SubdirPattern(),
+		WarcFileNameGenerator: f.NameGenerator(),
+		Flush:                 f.Flush(),
+		WarcVersion:           f.WarcVersion(),
+		DefaultTime:           f.DefaultDate(),
+		OpenOutputFileHook:    viper.GetString(OpenOutputFileHook),
+		CloseOutputFileHook:   viper.GetString(CloseOutputFileHook),
+	}, nil
+}
+
 func (f *WarcWriterConfigFlags) ToWarcWriterConfig() (*warcwriterconfig.WarcWriterConfig, error) {
-	return warcwriterconfig.New(f.name,
-		warcwriterconfig.WithOneToOneWriter(f.OneToOne()),
-		warcwriterconfig.WithOutDir(f.OutputDir()),
-		warcwriterconfig.WithConcurrentWriters(f.ConcurrentWriters()),
-		warcwriterconfig.WithMaxFileSize(f.FileSize()),
-		warcwriterconfig.WithCompress(f.Compress()),
-		warcwriterconfig.WithCompressionLevel(f.CompressionLevel()),
-		warcwriterconfig.WithFilePrefix(f.FilePrefix()),
-		warcwriterconfig.WithSubDirPattern(f.SubdirPattern()),
-		warcwriterconfig.WithWarcFileNameGenerator(f.NameGenerator()),
-		warcwriterconfig.WithFlush(f.Flush()),
-		warcwriterconfig.WithWarcVersion(f.WarcVersion()),
-		warcwriterconfig.WithDefaultTime(f.DefaultDate()),
-		warcwriterconfig.WithOpenOutputFileHook(viper.GetString(OpenOutputFileHook)),
-		warcwriterconfig.WithCloseOutputFileHook(viper.GetString(CloseOutputFileHook)),
-	)
+	options, err := f.WriterOptions()
+	if err != nil {
+		return nil, err
+	}
+	return options.Build(f.name)
 }

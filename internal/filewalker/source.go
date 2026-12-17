@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v5/internal/fs"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipfs"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipfs"
 	"github.com/spf13/afero"
 )
 

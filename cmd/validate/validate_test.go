@@ -6,6 +6,7 @@ package validate
 import (
 	"errors"
 	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -13,6 +14,22 @@ import (
 )
 
 var testDataDir = filepath.Join("..", "..", "testdata")
+
+func TestValidateFileOffset(t *testing.T) {
+	record, err := os.ReadFile(filepath.Join(testDataDir, "warc", "single-record.warc"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "two-records.warc")
+	if err := os.WriteFile(path, append(record, record...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	options := ValidateOptions{offset: int64(len(record))}
+	result, err := options.handleFile(t.Context(), afero.NewOsFs(), path)
+	if err != nil || result.Records() != 1 {
+		t.Fatalf("validation at offset %d returned %v, %v", options.offset, result, err)
+	}
+}
 
 func TestValidateFile(t *testing.T) {
 	var tests = []struct {

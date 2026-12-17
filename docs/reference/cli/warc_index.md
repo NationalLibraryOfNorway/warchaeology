@@ -3,7 +3,7 @@ title: "warc index"
 ---
 ## warc index
 
-Index WARC captures
+Index archives or convert capture indexes
 
 ```
 warc index FILE/DIR... [flags]
@@ -21,7 +21,7 @@ warc index FILE/DIR... [flags]
   -c, --concurrency int                  number of input files to process in parallel (default 21)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
       --dir-root string                  export filenames relative to this directory
-  -f, --force[=true|false]               continue iterating even when record read errors occur
+  -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
       --ftp-pool-size int32              size of the FTP connection pool (default 1)
       --fulltext[=true|false]            index available text extracts in embedded Bleve
       --fulltext-dir string              Bleve index directory (default: fulltext subdirectory of the index database)
@@ -30,7 +30,7 @@ warc index FILE/DIR... [flags]
       --id strings                       only process records with these record IDs; repeat the flag or use a comma-separated list
       --index-dir string                 Badger index database directory (default: warchaeology/warcdb in the user data directory)
       --index-file string                index export filename or - for stdout (default "-")
-      --index-format string              cdxj, cdxpb or badger (default "cdxj")
+      --index-format string              cdxj, cdx11, cdx14, cdxpb or badger (default "cdxj")
       --index-tmp-dir string             temporary sort directory
   -i, --input-file string                input filesystem source; default is the local OS filesystem
                                          Legal values:
@@ -42,6 +42,7 @@ warc index FILE/DIR... [flags]
       --lax-host-parsing[=true|false]    allow lenient host parsing in URL parsing
       --lenient[=true|false]             minimize validation for faster, more permissive parsing
   -l, --limit int                        maximum number of records to process; ignored when --nth is set
+      --long-url-keys string             persistent Badger ingestion of URL keys over 60000 bytes: preserve, skip, or error; file exports always preserve keys (default "preserve")
   -m, --mime-type strings                only process records with these MIME types; repeat the flag or use a comma-separated list
   -n, --nth int                          process only the n-th record after filtering
   -o, --offset int                       start processing at this byte offset in the input file (default: 0)
@@ -50,7 +51,7 @@ warc index FILE/DIR... [flags]
                                              WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
                                              WARC_FILE_NAME contains the file name of the input file
       --post-append[=true|false]         include paired request method and body in capture keys
-      --pywb[=true|false]                resolve revisit payload locations for offline pywb CDXJ replay
+      --pywb[=true|false]                resolve revisit payload locations for offline pywb replay (CDXJ or CDX14)
   -t, --record-type strings              only process records with these record types; repeat the flag or use a comma-separated list.
                                          Legal values:
                                              warcinfo, request, response, metadata, revisit, resource, continuation and conversion
@@ -61,7 +62,7 @@ warc index FILE/DIR... [flags]
                                              200-300    - records with response codes between 200 (inclusive) and 300 (exclusive)
                                              500-    - response codes from 500 and above
                                              -400    - all response codes below 400
-      --sort[=true|false]                sort and deduplicate stdout CDXJ
+      --sort[=true|false]                sort and deduplicate text index output on stdout
       --source-file-list string          path to a file listing input paths, one per line
       --strict[=true|false]              fail on the first validation error
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz,.wacz])
@@ -84,5 +85,6 @@ warc index FILE/DIR... [flags]
 * [warc](warc.md)     - A tool for handling warc files
 * [warc index backup](warc_index_backup.md)     - Back up an index database offline
 * [warc index compact](warc_index_compact.md)     - Reclaim index database storage offline
+* [warc index hydrate](warc_index_hydrate.md)     - Add verified revisit payload locations to an existing index for pywb
 * [warc index reset](warc_index_reset.md)     - Reset the selected index database
 * [warc index restore](warc_index_restore.md)     - Restore an index database backup offline into a new directory

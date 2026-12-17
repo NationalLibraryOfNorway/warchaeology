@@ -7,11 +7,17 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
 	"github.com/spf13/afero"
 )
 
@@ -52,6 +58,7 @@ func TestFilewalker_Walk(t *testing.T) {
 		{"no suffix", []string{testDir}, nil, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc")}},
 		{"one suffix", []string{testDir}, []string{".aa"}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa")}},
 		{"two suffixes", []string{testDir}, []string{".aa", ".bb"}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb")}},
+		{"explicit child after parent", []string{testDir, filepath.Join(testDir, "subdir1")}, []string{".aa"}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "subdir1", "f5.aa")}},
 		{"follow symlinks", []string{testDir}, nil, false, true, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc")}},
 		{"two dirs", []string{testDir, testDir2}, []string{}, false, false, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc"), filepath.Join(testDir2, "f6.aa")}},
 		{"two dirs with symlinks", []string{testDir, testDir2}, nil, false, true, []string{filepath.Join(testDir, "f1.aa"), filepath.Join(testDir, "f2.aa"), filepath.Join(testDir, "f3.bb"), filepath.Join(testDir, "f4.cc"), filepath.Join(testDir2, "f6.aa")}},
@@ -141,5 +148,76 @@ func TestFilewalker_Walk_ResolvesWACZAsFilesystem(t *testing.T) {
 
 	if !reflect.DeepEqual([]string{"/nested/record.txt"}, got) {
 		t.Errorf("paths = %v, want /nested/record.txt", got)
+	}
+}
+
+func TestDiskQuotaStopsQueuedInputs(t *testing.T) {
+	for _, workers := range []int{1, 2} {
+		t.Run(fmt.Sprint(workers), func(t *testing.T) {
+			fs := afero.NewMemMapFs()
+			paths := []string{"/first.warc", "/second.warc", "/third.warc", "/fourth.warc"}
+			for _, path := range paths {
+				if err := afero.WriteFile(fs, path, nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			walker := filewalker.New(filewalker.WithFs(fs))
+			started := make(chan struct{})
+			err := walker.ProcessInputs(t.Context(), paths, workers, true, func(ctx context.Context, _ afero.Fs, path string) error {
+				switch path {
+				case paths[0]:
+					if workers == 2 {
+						select {
+						case <-started:
+						case <-time.After(5 * time.Second):
+							return errors.New("second worker did not start")
+						}
+					}
+					return &os.PathError{Op: "write", Path: "tmp-diskbuffer-test", Err: syscall.EDQUOT}
+				case paths[1]:
+					if workers == 2 {
+						close(started)
+						select {
+						case <-ctx.Done():
+							return ctx.Err()
+						case <-time.After(5 * time.Second):
+							return errors.New("active worker was not canceled")
+						}
+					}
+				}
+				t.Errorf("unexpected input %s", path)
+				return nil
+			})
+			if !errors.Is(err, syscall.EDQUOT) || (workers == 2 && !errors.Is(err, context.Canceled)) {
+				t.Fatalf("worker errors: %v", err)
+			}
+		})
+	}
+}
+
+func TestWalkReportsSymlinkCycleAndContinues(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.warc")
+	b := filepath.Join(dir, "b.warc")
+	good := filepath.Join(dir, "good.warc")
+	if err := os.Symlink(filepath.Base(b), a); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if err := os.Symlink(filepath.Base(a), b); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(good, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	w := filewalker.New(filewalker.WithFs(afero.NewOsFs()), filewalker.WithFollowSymlinks(true))
+	var visited []string
+	err := w.WalkInputs(ctx, []string{a, good}, true, func(_ afero.Fs, path string) error {
+		visited = append(visited, path)
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), "symbolic link cycle") || !reflect.DeepEqual(visited, []string{good}) {
+		t.Fatalf("visited %v, error %v", visited, err)
 	}
 }

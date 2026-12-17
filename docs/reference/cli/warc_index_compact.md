@@ -26,4 +26,4 @@ warc index compact DIRECTORY [flags]
 
 ### SEE ALSO
 
-* [warc index](warc_index.md)     - Index WARC captures
+* [warc index](warc_index.md)     - Index archives or convert capture indexes

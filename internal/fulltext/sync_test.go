@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -90,10 +90,21 @@ func TestSyncVisibilityReplacementDeletionAndReopen(t *testing.T) {
 	if err != nil || len(result.Hits) != 1 {
 		t.Fatalf("search=%+v error=%v", result, err)
 	}
-	old := result.Hits[0].Fields
+	old := result.Hits[0]
 	if !syncer.Visible(ctx, old) {
 		t.Fatal("published capture invisible")
 	}
+	// Older hits can omit the key, but a corrupt key must never fall back to the URI.
+	storedKey := old.Fields["captureKey"]
+	old.Fields["captureKey"] = 123
+	if syncer.Visible(ctx, old) {
+		t.Fatal("malformed capture key accepted")
+	}
+	delete(old.Fields, "captureKey")
+	if id, ok := identityOf(old); !ok || id.key != "" || id.uri != uri {
+		t.Fatalf("legacy hit identity: %+v, valid=%t", id, ok)
+	}
+	old.Fields["captureKey"] = storedKey
 	publish("southern lights")
 	if syncer.Visible(ctx, old) {
 		t.Fatal("obsolete generation still visible")
@@ -162,7 +173,7 @@ func TestSyncIndexesAvailableArchivesWhenOneIsMissing(t *testing.T) {
 	}
 	for _, term := range []string{"northern", "southern"} {
 		result, err := idx.Search(ctx, Request{Query: term})
-		if err != nil || len(result.Hits) != 1 || !syncer.Visible(ctx, result.Hits[0].Fields) {
+		if err != nil || len(result.Hits) != 1 || !syncer.Visible(ctx, result.Hits[0]) {
 			t.Fatalf("search for %q after partial sync: %+v, %v", term, result, err)
 		}
 	}
@@ -250,5 +261,80 @@ func TestTimelineFiltersMatchBucketCounts(t *testing.T) {
 		if result.Total != count {
 			t.Errorf("bucket %d shows %d captures, filter found %d", i, count, result.Total)
 		}
+	}
+}
+
+func TestForcedSyncRetriesStagingFailure(t *testing.T) {
+	db, err := cdxstore.Open(t.Context(), cdxstore.Options{Format: "badger", Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	idx, err := Open(filepath.Join(t.TempDir(), "text"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, idx)
+	s := Synchronizer{DB: db, Index: idx}
+	if err := s.Sync(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	scratch := filepath.Join(t.TempDir(), "offline")
+	for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(env, scratch)
+	}
+	if err := s.Sync(t.Context(), true); err == nil {
+		t.Fatal("expected staging failure")
+	}
+	if err := os.Mkdir(scratch, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Sync(t.Context(), false); err != nil || s.Status().Error != "" {
+		t.Fatal(err, s.Status())
+	}
+}
+
+func TestForcedRebuildSurvivesRestart(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	db, err := cdxstore.Open(ctx, cdxstore.Options{Format: "badger", Dir: filepath.Join(dir, "captures")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	path := filepath.Join(dir, "text.warc")
+	publishTextCapture(t, db, path, "a", "https://example.org/a", "northern lights")
+	textPath := filepath.Join(dir, "text")
+	idx, err := Open(textPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncer := &Synchronizer{Index: idx, DB: db}
+	if err := syncer.Sync(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".offline"); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncer.Sync(ctx, true); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected archive error, got %v", err)
+	}
+	if err := idx.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".offline", path); err != nil {
+		t.Fatal(err)
+	}
+	idx, err = Open(textPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, idx)
+	syncer = &Synchronizer{Index: idx, DB: db}
+	if err := syncer.Sync(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := syncer.Status().Indexed; n != 1 {
+		t.Fatalf("restart indexed %d documents, want 1 to finish the requested rebuild", n)
 	}
 }

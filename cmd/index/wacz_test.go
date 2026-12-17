@@ -10,22 +10,45 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v5/internal/fs"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testhook"
 	"github.com/spf13/afero"
 )
+
+func TestMain(m *testing.M) {
+	testhook.Main(m, runHook)
+}
+
+func runHook(mode string) error {
+	switch os.Getenv(hooks.EnvHookType) {
+	case "OpenInputFile":
+		switch mode {
+		case "0":
+			return nil
+		case "1":
+			return errors.New("input rejected")
+		case "10":
+			os.Exit(10)
+		}
+	case "CloseInputFile":
+		return os.WriteFile(os.Getenv("HOOK_LOG"), []byte(os.Getenv(hooks.EnvFileName)), 0600)
+	}
+	return fmt.Errorf("unexpected input hook %q", mode)
+}
 
 func TestWACZImportAndRetrieve(t *testing.T) {
 	fixture := fixtures(t)[0]
@@ -70,9 +93,12 @@ func TestWACZImportAndRetrieve(t *testing.T) {
 	n := 0
 	e = db.Scan(t.Context(), "", "", func(c *cdx.Capture) error {
 		n++
-		var src map[string]any
+		var src filewalker.Source
 		if e := json.Unmarshal([]byte(c.GetSource()), &src); e != nil {
 			return e
+		}
+		if len(src.Roots) != 1 || src.Roots[0] != name || src.Path != "/archive/"+fixture.Name {
+			return fmt.Errorf("unexpected archive locator: %+v", src)
 		}
 		rec, e := (loader.FileStorageLoader{}).RecordByStorageRef(t.Context(), c.GetRef())
 		if e != nil {
@@ -305,9 +331,6 @@ func TestContinuePastInvalidWACZ(t *testing.T) {
 }
 
 func TestWACZInputHooks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires shell hooks")
-	}
 	dir := t.TempDir()
 	name := filepath.Join(dir, "input.wacz")
 	if err := os.WriteFile(name, leafPackage(t), 0600); err != nil {
@@ -317,14 +340,7 @@ func TestWACZInputHooks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "closed")
 			t.Setenv("HOOK_LOG", log)
-			open := filepath.Join(dir, "open")
-			closeHook := filepath.Join(dir, "close")
-			if err := os.WriteFile(open, []byte("#!/bin/sh\nexit "+tc.exit+"\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(closeHook, []byte("#!/bin/sh\nprintf '%s' \"$WARC_FILE_NAME\" > \"$HOOK_LOG\"\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
+			hook := testhook.Executable(t, tc.exit)
 			var out bytes.Buffer
 			sink, err := cdx.NewOutput(&out, "-", "cdxj", "", false)
 			if err != nil {
@@ -336,11 +352,11 @@ func TestWACZInputHooks(t *testing.T) {
 			if tc.name == "excluded" {
 				o.FileWalker.Suffixes = []string{".warc.gz"}
 			}
-			o.OpenInputFileHook, err = hooks.NewOpenInputFileHook("index", open)
+			o.OpenInputFileHook, err = hooks.NewOpenInputFileHook("index", hook)
 			if err != nil {
 				t.Fatal(err)
 			}
-			o.CloseInputFileHook, err = hooks.NewCloseInputFileHook("index", closeHook)
+			o.CloseInputFileHook, err = hooks.NewCloseInputFileHook("index", hook)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -357,5 +373,119 @@ func TestWACZInputHooks(t *testing.T) {
 				t.Fatalf("unexpected close hook: %q, %v", closed, err)
 			}
 		})
+	}
+}
+
+func TestWACZLongURLPolicies(t *testing.T) {
+	fixture := fixtures(t)[0]
+	dir := t.TempDir()
+	name := filepath.Join(dir, "outer.wacz")
+	var rows strings.Builder
+	var keys []string
+	for _, size := range []int{10, 59999, 60000, 60001, 100000, 100000} {
+		key := strings.Repeat("x", size-1) + string(rune('a'+len(keys)))
+		keys = append(keys, key)
+		row := map[string]string{"url": "https://example.org/", "filename": fixture.Name, "offset": "0", "length": "1", "method": "POST", "requestBody": "x=" + strings.Repeat("a", 100000)}
+		b, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows.WriteString(key + " 20200101000000 " + string(b) + "\n")
+	}
+	var compressed bytes.Buffer
+	gz := gzip.NewWriter(&compressed)
+	if _, err := gz.Write([]byte(rows.String())); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	leaf := packageBytes(t, map[string][]byte{"archive/" + fixture.Name: fixture.Warc, "indexes/index.cdx.gz": compressed.Bytes()})
+	if err := os.WriteFile(name, packageBytes(t, map[string][]byte{"leaf.wacz": leaf}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	sink, err := cdx.NewOutput(&out, "-", "cdxj", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, sink)
+	opts := options(sink, name)
+	opts.LongURLKeys = "skip"
+	if err := errors.Join(opts.Run(t.Context()), opts.Close()); err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
+	if len(got) != len(keys) {
+		t.Fatalf("exported %d keys", len(got))
+	}
+	sort.Strings(keys)
+	for i, row := range got {
+		if !strings.HasPrefix(row, keys[i]+" ") {
+			t.Fatalf("changed key at row %d", i+1)
+		}
+	}
+	db, err := cdxstore.Open(t.Context(), cdxstore.Options{Dir: t.TempDir(), Format: "badger"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, db)
+	for _, tc := range []struct {
+		policy string
+		want   int
+	}{{"error", 0}, {"skip", 3}, {"preserve", 6}, {"skip", 3}} {
+		o := options(db, name)
+		o.LongURLKeys = tc.policy
+		err := errors.Join(o.Run(t.Context()), o.Close())
+		if tc.policy == "error" {
+			if err == nil {
+				t.Fatal("strict import succeeded")
+			}
+			for _, part := range []string{"outer.wacz", "leaf.wacz", "indexes/index.cdx.gz", "line 4", "60001"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Fatalf("missing %s in %v", part, err)
+				}
+			}
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		if n := captureCount(t, db); n != tc.want {
+			t.Fatalf("%s imported %d, want %d", tc.policy, n, tc.want)
+		}
+	}
+}
+
+func TestWACZDictionarySpillsInIndexTempDir(t *testing.T) {
+	fixture := fixtures(t)[0]
+	dir := t.TempDir()
+	scratch := t.TempDir()
+	var rows strings.Builder
+	for i := range 90 {
+		fmt.Fprintf(&rows, "%03d%s 20200101000000 {\"url\":\"https://example.org/\",\"filename\":%q,\"offset\":0,\"length\":1}\n", 89-i, strings.Repeat("x", 100000), fixture.Name)
+	}
+	name := filepath.Join(dir, "long.wacz")
+	if err := os.WriteFile(name, packageBytes(t, map[string][]byte{"archive/" + fixture.Name: fixture.Warc, "indexes/index.cdxj": []byte(rows.String())}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, env := range []string{"TMPDIR", "TMP", "TEMP"} {
+		t.Setenv(env, filepath.Join(dir, "missing"))
+	}
+	var out bytes.Buffer
+	sink, err := cdx.NewOutput(&out, "-", "cdxj", scratch, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, sink)
+	opts := options(sink, name)
+	opts.tmpDir = scratch
+	if err := errors.Join(opts.Run(t.Context()), opts.Close()); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 90 || !sort.StringsAreSorted(lines) {
+		t.Fatal("incomplete or unordered export")
+	}
+	if entries, err := os.ReadDir(scratch); err != nil || len(entries) != 0 {
+		t.Fatalf("scratch directory after export: %v, %v", entries, err)
 	}
 }

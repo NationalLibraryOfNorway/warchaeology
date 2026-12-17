@@ -7,16 +7,16 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/gzip"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 	"github.com/spf13/afero"
 )
 
@@ -197,6 +197,20 @@ func TestFTPComponents(t *testing.T) {
 		}
 	}
 }
+
+// Keep drive letters and other literal names out of the host path parser.
+type literalArchiveFS struct {
+	afero.Fs
+	name string
+}
+
+func (f literalArchiveFS) Open(name string) (afero.File, error) {
+	if name != f.name {
+		return nil, fmt.Errorf("opened %q, want literal name %q", name, f.name)
+	}
+	return f.Fs.Open("fixture")
+}
+
 func TestLiteralArchivePrefixes(t *testing.T) {
 	for _, kind := range []string{"zip", "tar", "tgz"} {
 		for _, name := range []string{
@@ -206,11 +220,8 @@ func TestLiteralArchivePrefixes(t *testing.T) {
 			"relative/archive.data", "C:/archive.data", `C:\archive.data`,
 		} {
 			t.Run(kind+"/"+name, func(t *testing.T) {
-				fs := afero.NewMemMapFs()
-				if err := fs.MkdirAll(filepath.Dir(name), 0o755); err != nil {
-					t.Fatal(err)
-				}
-				if err := afero.WriteFile(fs, name, archiveBytes(t, kind), 0o644); err != nil {
+				fs := literalArchiveFS{Fs: afero.NewMemMapFs(), name: name}
+				if err := afero.WriteFile(fs.Fs, "fixture", archiveBytes(t, kind), 0o644); err != nil {
 					t.Fatal(err)
 				}
 				mounted, err := ResolveFilesystem(fs, kind+"://"+name)

@@ -11,7 +11,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
 )
 
 const (
@@ -46,6 +46,8 @@ func NewOpenInputFileHook(cmd, hook string) (OpenInputFileHook, error) {
 		cmd:  cmd,
 	}, nil
 }
+
+func (h OpenInputFileHook) Path() string { return h.hook }
 
 func (h OpenInputFileHook) Run(fileName string) error {
 	return h.RunContext(context.Background(), fileName)
@@ -106,6 +108,8 @@ func NewCloseInputFileHook(cmd, hook string) (CloseInputFileHook, error) {
 	}
 	return h, nil
 }
+
+func (h CloseInputFileHook) Path() string { return h.hook }
 
 func (h CloseInputFileHook) Run(fileName string, result stat.Result, resultErr error) error {
 	return h.RunContext(context.Background(), fileName, result, resultErr)

@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package index
+package cdx
 
 import (
 	"bufio"
@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -39,13 +39,23 @@ type BlockSource interface {
 	ScanPage(context.Context, string, string, int, int, func(*Capture) error) (int, error)
 }
 type QueryState struct {
-	Scanned, Returned int
-	Truncated         bool
+	Scanned   int  `json:"scanned"`
+	Returned  int  `json:"returned"`
+	Truncated bool `json:"truncated"`
 }
+
+// consoleStatus is the final NDJSON item emitted after a console query.
+type consoleStatus struct {
+	QueryState
+	OverflowSkipped bool   `json:"overflowSkipped,omitzero"`
+	Error           string `json:"error,omitempty"`
+}
+
 type OrderedQuerySource interface {
 	ScanOrdered(context.Context, Query, func(*Capture) error) error
 }
 type Query struct {
+	scanInline                                                 func(context.Context, string, string, func(*Capture) error) error
 	preferredExactKey                                          string
 	ScanLimit                                                  int
 	State                                                      *QueryState
@@ -167,7 +177,7 @@ func ParseQuery(v url.Values) (Query, error) {
 			}
 		}
 	}
-	if q.Output != "" && q.Output != "cdxj" && q.Output != outputJSON {
+	if q.Output != "" && q.Output != "cdxj" && q.Output != outputJSON && !IsLegacy(q.Output) {
 		return q, fmt.Errorf("invalid output")
 	}
 	f := v.Get("fields")
@@ -175,6 +185,9 @@ func ParseQuery(v url.Values) (Query, error) {
 		f = v.Get("fl")
 	}
 	if f != "" {
+		if IsLegacy(q.Output) {
+			return q, fmt.Errorf("field projection is incompatible with %s", q.Output)
+		}
 		q.Fields = strings.Split(f, ",")
 		for i, f := range q.Fields {
 			q.Fields[i] = fieldAlias(f)
@@ -256,7 +269,10 @@ func (q Query) Accept(c *Capture) bool {
 	if q.To != "" && ts > q.To+strings.Repeat("9", 14-len(q.To)) {
 		return false
 	}
-	m, e := Properties(c)
+	if len(q.Filters) == 0 {
+		return true
+	}
+	m, e := CDXJProperties(c)
 	if e != nil {
 		return false
 	}
@@ -310,9 +326,12 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 	var pending *Capture
 	last := ""
 	hasLast := false
-	collapseKey := func(c *Capture) string {
+	collapseKey := func(c *Capture) (string, error) {
 		field, width, _ := strings.Cut(q.Collapse, ":")
-		m, _ := Properties(c)
+		m, err := CDXJProperties(c)
+		if err != nil {
+			return "", err
+		}
 		m["timestamp"] = timestamp.Format14(c.GetSts().AsTime())
 		m["urlkey"] = c.GetSsu()
 		value := fmt.Sprint(m[fieldAlias(field)])
@@ -320,11 +339,14 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 		if n > 0 && len(value) > n {
 			value = value[:n]
 		}
-		return value
+		return value, nil
 	}
 	if q.Collapse != "" {
 		send = func(c *Capture) error {
-			k := collapseKey(c)
+			k, err := collapseKey(c)
+			if err != nil {
+				return err
+			}
 			if hasLast && k == last {
 				if q.CollapseTo == collapseLast {
 					pending = c
@@ -413,6 +435,9 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 			if canOrder {
 				return ordered.ScanOrdered(ctx, candidate, visit)
 			}
+			if candidate.scanInline != nil {
+				return candidate.scanInline(ctx, candidate.Lower, candidate.Upper, visit)
+			}
 			return src.Scan(ctx, candidate.Lower, candidate.Upper, visit)
 		}
 		if q.preferredExactKey == "" {
@@ -489,40 +514,41 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 
 func CDXHandler(src QuerySource) http.HandlerFunc { return CDXHandlerWithLimits(src, 10000, 10000) }
 func CDXHandlerWithLimits(src QuerySource, scanLimit, resultLimit int) http.HandlerFunc {
-	return CDXHandlerWithTransform(src, scanLimit, resultLimit, nil)
+	return HTTPQueryOptions{ScanLimit: scanLimit, ResultLimit: resultLimit}.Handler(src)
 }
 
-// CDXHandlerWithTransform projects serialized fields without changing stored
-// captures, query matching, or exported archive locations.
-func CDXHandlerWithTransform(src QuerySource, scanLimit, resultLimit int, transform func(context.Context, *Capture, map[string]any) error) http.HandlerFunc {
-	return cdxHandler(src, scanLimit, resultLimit, transform, false)
+type HTTPQueryOptions struct {
+	ScanLimit, ResultLimit int
+	Console                bool
+	ScanInline             func(context.Context, string, string, func(*Capture) error) error
+	// ResolveFilenames rewrites archive locations for replay output.
+	ResolveFilenames func(context.Context, *Capture, *ArchiveFilenames) error
 }
 
-// ConsoleCDXHandler appends query completion metadata for browser clients.
-func ConsoleCDXHandler(src QuerySource, scanLimit, resultLimit int) http.HandlerFunc {
-	return cdxHandler(src, scanLimit, resultLimit, nil, true)
-}
-
-func cdxHandler(src QuerySource, scanLimit, resultLimit int, transform func(context.Context, *Capture, map[string]any) error, console bool) http.HandlerFunc {
+func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		q, e := ParseQuery(r.URL.Query())
 		if e != nil {
 			http.Error(w, e.Error(), http.StatusBadRequest)
 			return
 		}
-		if console {
+		if o.Console {
 			q.Output = outputJSON
 			if q.ShowPages {
 				http.Error(w, "page counts unavailable in console", http.StatusBadRequest)
 				return
 			}
 		}
-		q.ScanLimit = scanLimit
-		if q.Limit == 0 || q.Limit > resultLimit {
-			q.Limit = resultLimit
+		q.ScanLimit = o.ScanLimit
+		if q.Limit == 0 || q.Limit > o.ResultLimit {
+			q.Limit = o.ResultLimit
 		}
 		q.State = &QueryState{}
-		if !console {
+		if o.ScanInline != nil && q.Match != matchExact && !q.Paginate {
+			q.scanInline = o.ScanInline
+			w.Header().Set("X-CDX-Overflow-Skipped", "true")
+		}
+		if !o.Console {
 			w.Header().Set("Trailer", "X-Cdx-Truncated, X-Cdx-Scanned, X-Cdx-Returned, X-Cdx-Error")
 			defer func() {
 				w.Header().Set("X-Cdx-Truncated", strconv.FormatBool(q.State.Truncated))
@@ -537,14 +563,32 @@ func cdxHandler(src QuerySource, scanLimit, resultLimit int, transform func(cont
 		wrote := false
 		ctx := r.Context()
 		pages, e := q.Run(ctx, src, func(c *Capture) error {
-			m, e := Properties(c)
+			m, e := CDXJProperties(c)
 			if e != nil {
 				return e
 			}
-			if transform != nil {
-				if e := transform(ctx, c, m); e != nil {
-					return e
+			if o.ResolveFilenames != nil {
+				before := m.Filenames()
+				after := before
+				if err := o.ResolveFilenames(ctx, c, &after); err != nil {
+					return err
 				}
+				// Preserve absent, placeholder and extension values unless the backend rewrites them.
+				if before.Capture != after.Capture {
+					m["filename"] = after.Capture
+				}
+				if before.Original != after.Original {
+					m["orig.filename"] = after.Original
+				}
+			}
+			if IsLegacy(q.Output) {
+				b, err := LegacyLine(c, m, q.Output)
+				if err != nil {
+					return err
+				}
+				wrote = true
+				_, err = w.Write(append(b, '\n'))
+				return err
 			}
 			ts := timestamp.Format14(c.GetSts().AsTime())
 			if q.Output == outputJSON {
@@ -552,7 +596,7 @@ func cdxHandler(src QuerySource, scanLimit, resultLimit int, transform func(cont
 				m["timestamp"] = ts
 			}
 			if len(q.Fields) > 0 {
-				selected := map[string]any{}
+				selected := CDXJFields{}
 				for _, f := range q.Fields {
 					if v, ok := m[f]; ok {
 						selected[f] = v
@@ -571,12 +615,12 @@ func cdxHandler(src QuerySource, scanLimit, resultLimit int, transform func(cont
 			_, e = w.Write(append(b, '\n'))
 			return e
 		})
-		if console {
-			status := map[string]any{"scanned": q.State.Scanned, "returned": q.State.Returned, "truncated": q.State.Truncated}
+		if o.Console {
+			status := consoleStatus{QueryState: *q.State, OverflowSkipped: q.scanInline != nil}
 			if e != nil {
-				status["error"] = e.Error()
+				status.Error = e.Error()
 			}
-			_ = json.MarshalEncode(jsontext.NewEncoder(w), []any{status})
+			_ = json.MarshalEncode(jsontext.NewEncoder(w), []consoleStatus{status})
 			return
 		}
 		if e != nil {

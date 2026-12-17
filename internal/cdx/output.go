@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package index
+package cdx
 
 import (
 	"compress/gzip"
@@ -10,10 +10,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/publication"
 	"google.golang.org/protobuf/encoding/protodelim"
 )
 
@@ -24,6 +23,7 @@ type Output struct {
 	gzip     *gzip.Writer
 	sorter   *Sorter
 	target   string
+	format   string
 	protobuf bool
 	flushed  bool
 	closed   bool
@@ -42,7 +42,7 @@ func NewReplayOutput(filename string) (*Output, error) {
 }
 
 func newOutput(stdout io.Writer, filename, format, tmp string, sorted bool) (*Output, error) {
-	o := &Output{writer: stdout, protobuf: format == "cdxpb"}
+	o := &Output{writer: stdout, format: format, protobuf: format == "cdxpb"}
 	if filename != "-" && filename != "" {
 		f, e := os.CreateTemp(filepath.Dir(filename), ".warc-index-*")
 		if e != nil {
@@ -51,13 +51,18 @@ func newOutput(stdout io.Writer, filename, format, tmp string, sorted bool) (*Ou
 		o.file = f
 		o.target = filename
 		o.writer = f
-		if strings.HasSuffix(filename, ".gz") {
+		if hasGzipSuffix(filename) {
 			o.gzip = gzip.NewWriter(f)
 			o.writer = o.gzip
 		}
 	}
 	if !o.protobuf && sorted {
 		o.sorter = NewSorter(tmp, true)
+	}
+	if format == "cdx11" {
+		if _, err := io.WriteString(o.writer, CDX11Legend+"\n"); err != nil {
+			return nil, errors.Join(err, o.Close())
+		}
 	}
 	return o, nil
 }
@@ -89,7 +94,17 @@ func (o *Output) WriteCapture(ctx context.Context, c *Capture) error {
 		_, e := protodelim.MarshalTo(o.writer, c)
 		return e
 	}
-	b, e := Line(c)
+	var b []byte
+	var e error
+	if IsLegacy(o.format) {
+		fields, err := CDXJProperties(c)
+		if err != nil {
+			return err
+		}
+		b, e = LegacyLine(c, fields, o.format)
+	} else {
+		b, e = Line(c)
+	}
 	if e != nil {
 		return e
 	}

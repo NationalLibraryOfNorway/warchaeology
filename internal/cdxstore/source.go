@@ -14,10 +14,10 @@ import (
 	"time"
 	"uuid"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/storagecodec"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -50,7 +50,7 @@ func (g *generation) flush(ctx context.Context, d *DB) error {
 	g.size = 0
 	return nil
 }
-func (g *generation) write(ctx context.Context, d *DB, c *index.Capture) error {
+func (g *generation) write(ctx context.Context, d *DB, c *cdx.Capture) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.published {
@@ -316,7 +316,7 @@ func (d *DB) cleanGeneration(ctx context.Context, marker string) error {
 	return d.kv.Delete(ctx, marker)
 }
 
-func (d *DB) visible(ctx context.Context, c *index.Capture) (bool, error) {
+func (d *DB) visible(ctx context.Context, c *cdx.Capture) (bool, error) {
 	if strings.HasPrefix(c.GetGeneration(), "upload-") {
 		b, e := d.kv.Get(ctx, "u/"+c.GetGeneration())
 		return len(b) > 0, e
@@ -394,13 +394,13 @@ func (d *DB) supersedeImports(ctx context.Context, g *generation, overlay string
 			return e
 		}
 		c.Sts = timestamppb.New(c.GetSts().AsTime().Truncate(time.Second))
-		if key, err := index.CaptureURLKey(c.GetUri(), c.GetMethod(), c.GetRequestBody()); err == nil {
+		if key, err := cdx.CaptureURLKey(c.GetUri(), c.GetMethod(), c.GetRequestBody()); err == nil {
 			c.Ssu = key
 		}
 		c.Source = ""
 		c.Generation = ""
 		base := captureBase(c)
-		journal := "j/" + overlay + "/" + base
+		journal := uploadJournal(overlay, base)
 		if pending[journal] {
 			return nil
 		}

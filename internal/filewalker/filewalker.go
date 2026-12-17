@@ -9,14 +9,18 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v5/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/workerpool"
 	"github.com/spf13/afero"
 )
 
@@ -29,6 +33,8 @@ type FileWalker struct {
 	Recursive      bool
 	FollowSymlinks bool
 	Suffixes       []string
+	ExplicitFile   func(string) bool // Additional files accepted when explicitly named.
+	SkipDirectory  func(os.FileInfo) bool
 	Fs             afero.Fs
 	processedPaths StringSet
 	closers        []io.Closer
@@ -100,6 +106,34 @@ func (fw *FileWalker) HasSuffix(path string) bool {
 	return false
 }
 
+// ProcessInputs waits for all started files and returns their processing errors.
+func (fw *FileWalker) ProcessInputs(ctx context.Context, paths []string, concurrency int, keepGoing bool, handle func(context.Context, afero.Fs, string) error) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pool := workerpool.New(ctx, concurrency)
+	fw.WaitForReaders = pool.Wait
+	var mu sync.Mutex
+	var failures []error
+	walkErr := fw.WalkInputs(ctx, paths, keepGoing, func(fs afero.Fs, path string) error {
+		return pool.Submit(func() {
+			if err := handle(ctx, fs, path); err != nil {
+				if !keepGoing || diskspace.Exhausted(err) {
+					cancel()
+				}
+				slog.Error("Failed to process input", "path", path, "error", err)
+				mu.Lock()
+				failures = append(failures, fmt.Errorf("%s: %w", path, err))
+				mu.Unlock()
+			}
+		})
+	})
+	if diskspace.Exhausted(walkErr) {
+		cancel()
+	}
+	pool.CloseWait()
+	return errors.Join(walkErr, errors.Join(failures...), ctx.Err())
+}
+
 // WalkInputs collects recoverable traversal failures while visiting remaining inputs.
 func (fw *FileWalker) WalkInputs(ctx context.Context, paths []string, keepGoing bool, submit func(afero.Fs, string) error) error {
 	var failures []error
@@ -108,7 +142,7 @@ func (fw *FileWalker) WalkInputs(ctx context.Context, paths []string, keepGoing 
 			if err == nil {
 				return submit(fs, path)
 			}
-			if !keepGoing || ctx.Err() != nil {
+			if !keepGoing || ctx.Err() != nil || diskspace.Exhausted(err) {
 				return err
 			}
 			failures = append(failures, fmt.Errorf("%s: %w", path, err))
@@ -117,7 +151,7 @@ func (fw *FileWalker) WalkInputs(ctx context.Context, paths []string, keepGoing 
 		if err != nil {
 			failures = append(failures, fmt.Errorf("%s: %w", root, err))
 		}
-		if ctx.Err() != nil || (err != nil && !keepGoing) {
+		if ctx.Err() != nil || (err != nil && (!keepGoing || diskspace.Exhausted(err))) {
 			break
 		}
 	}
@@ -132,10 +166,10 @@ func (fw *FileWalker) Walk(ctx context.Context, path string, walkFn func(fs afer
 	if fw.SourceRoot != "" {
 		roots = []string{fw.SourceRoot}
 	}
-	return fw.walkDir(ctx, fw.Fs, path, path, false, roots, walkFn)
+	return fw.walkDir(ctx, fw.Fs, path, path, false, roots, make(map[string]bool), walkFn)
 }
 
-func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root string, dirName string, mounted bool, roots []string, walkFn func(fs afero.Fs, path string, err error) error) error {
+func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root string, dirName string, mounted bool, roots []string, activeLinks map[string]bool, walkFn func(fs afero.Fs, path string, err error) error) error {
 	walkImpl := func(walkFn filepath.WalkFunc) error {
 		// Use the custom walk with path.Join (forward slashes) for virtual
 		// filesystems (zip, tar, ftp) where entry names use forward slashes.
@@ -163,23 +197,30 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 		logicalPath := fmt.Sprintf("%q:%q", location.Roots, location.Path)
 
 		if info.IsDir() {
-			// skip already processed directories
+			if fw.SkipDirectory != nil && fw.SkipDirectory(info) {
+				return filepath.SkipDir
+			}
+			// Visit explicit roots and all archive members even without --recursive.
+			if root != path && !fw.Recursive && !mounted && currentFs.Name() != "zipfs" && currentFs.Name() != "tarfs" {
+				return filepath.SkipDir
+			}
 			if fw.processedPaths.Contains(logicalPath) {
 				return filepath.SkipDir
-			} else {
-				fw.processedPaths.Add(logicalPath)
 			}
-			// always process the path that is equal to the root directory
-			if root == path {
-				return nil
-			}
-			// skip directories when recursive option is not set
-			// An archive is one input: visit all of its members. Recursive only
-			// controls directory traversal outside mounted archives.
-			if !fw.Recursive && !mounted && currentFs.Name() != "zipfs" && currentFs.Name() != "tarfs" {
-				return filepath.SkipDir
-			}
+			fw.processedPaths.Add(logicalPath)
 			return nil
+		}
+
+		// Retain the explicitly supplied index name for suffix and format detection.
+		explicit := root == path && !mounted && fw.ExplicitFile != nil && fw.ExplicitFile(path)
+		if explicit && fw.FollowSymlinks && info.Mode()&fs.ModeSymlink != 0 {
+			target, err := currentFs.Stat(path)
+			if err != nil {
+				return walkFn(currentFs, path, err)
+			}
+			if target.Mode().IsRegular() {
+				info = target
+			}
 		}
 
 		// handle symlink
@@ -189,16 +230,24 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 			}
 			linkReader, ok := currentFs.(afero.LinkReader)
 			if !ok {
-				return afero.ErrNoReadlink
+				return walkFn(currentFs, path, afero.ErrNoReadlink)
 			}
+			if activeLinks[logicalPath] {
+				return walkFn(currentFs, path, errors.New("symbolic link cycle"))
+			}
+			activeLinks[logicalPath] = true
+			defer delete(activeLinks, logicalPath)
 			linkPath, err := linkReader.ReadlinkIfPossible(path)
 			if err != nil {
-				return err
+				return walkFn(currentFs, path, err)
 			}
 			if !filepath.IsAbs(linkPath) {
 				linkPath = filepath.Join(filepath.Dir(path), linkPath)
 			}
-			return fw.walkDir(ctx, currentFs, root, linkPath, mounted, roots, walkFn)
+			if root == path {
+				return fw.walkDir(ctx, currentFs, linkPath, linkPath, mounted, roots, activeLinks, walkFn)
+			}
+			return fw.walkDir(ctx, currentFs, root, linkPath, mounted, roots, activeLinks, walkFn)
 		}
 
 		if fw.ArchiveHandler != nil {
@@ -229,11 +278,11 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 					}()
 				}
 			}
-			return fw.walkDir(ctx, mountedFs, "/", "/", true, append(location.Roots, location.Path), walkFn)
+			return fw.walkDir(ctx, mountedFs, "/", "/", true, append(location.Roots, location.Path), activeLinks, walkFn)
 		}
 
 		// filter files by suffix
-		if !fw.HasSuffix(path) {
+		if !fw.HasSuffix(path) && !explicit {
 			return nil
 		}
 		// skip already processed files

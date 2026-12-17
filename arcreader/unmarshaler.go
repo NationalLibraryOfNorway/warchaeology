@@ -5,7 +5,6 @@ package arcreader
 
 import (
 	"bufio"
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -15,143 +14,168 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/gzip"
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
 )
 
 type unmarshaler struct {
-	opts       []gowarc.WarcRecordOption
-	LastOffset int64
-	version    int
-	gz         *gzip.Reader
+	opts    []gowarc.WarcRecordOption
+	retain  bool
+	version int
+	gz      *gzip.Reader
 }
 
-func NewUnmarshaler(opts ...gowarc.WarcRecordOption) gowarc.Unmarshaler {
+func NewUnmarshaler(opts ...gowarc.WarcRecordOption) *unmarshaler {
 	u := &unmarshaler{
 		opts: opts,
 	}
 	return u
 }
 
-func (u *unmarshaler) Unmarshal(b *bufio.Reader) (gowarc.WarcRecord, int64, []error, error) {
-	isGzip, r, offset, err := u.searchNextRecord(b)
-	if err == io.EOF {
-		return nil, offset, nil, err
-	}
-	if err != nil {
-		return nil, offset, nil, fmt.Errorf("could not parse ARC record: %w", err)
-	}
-
-	defer func() {
-		// Discarding 1 byte which makes up the end of record marker (\n)
-		var lf byte = '\n'
-		bb, e := r.Peek(4)
-		if len(bb) == 0 {
-			err = fmt.Errorf("wrong peek: %d, %w", len(bb), e)
-		} else {
-			if len(bb) != 1 || bb[0] != lf || (e != nil && e != io.EOF) {
-				err = fmt.Errorf("wrong peek: %d, %q, %w", len(bb), bb[0], e)
-			}
-			_, _ = r.Discard(1)
-		}
-
-		if isGzip {
-			// Empty gzip reader to ensure gzip checksum is validated
-			b := make([]byte, 10)
-			var err error
-			for err == nil {
-				_, err = u.gz.Read(b)
-				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-					return
-				}
-			}
-			_ = u.gz.Close()
-		}
-	}()
-
-	l, err := r.ReadString('\n')
-	if err != nil {
-		return nil, 0, nil, fmt.Errorf("could not parse ARC record: %w", err)
-	}
-
-	var validation []error
-	var wr gowarc.WarcRecord
-	if strings.HasPrefix(l, "filedesc://") {
-		wr, validation, err = u.parseFileHeader(r, l)
-	} else {
-		wr, validation, err = u.parseRecord(r, l)
-	}
-
-	return wr, offset, validation, err
+// Track physical EOF separately from the end of a single gzip member.
+type gzipSource struct {
+	input *bufio.Reader
+	err   error
 }
 
-func (u *unmarshaler) searchNextRecord(b *bufio.Reader) (bool, *bufio.Reader, int64, error) {
-	var offset int64
-	isGzip := false
-	var r *bufio.Reader
-	var err error
+func (s *gzipSource) Read(p []byte) (int, error) {
+	n, err := s.input.Read(p)
+	if err != nil {
+		s.err = err
+	}
+	return n, err
+}
 
-	// Search for start of new record
-	expectedRecordStartOffset := offset
-	found := false
+func (s *gzipSource) ReadByte() (byte, error) {
+	b, err := s.input.ReadByte()
+	if err != nil {
+		s.err = err
+	}
+	return b, err
+}
 
-	for !found {
-		var magic []byte
-		magic, err = b.Peek(4)
+func incomplete(stage gowarc.FramingStage, expected, actual int64) *gowarc.IncompleteRecordError {
+	return &gowarc.IncompleteRecordError{Stage: stage, Expected: expected, Actual: actual, Err: fmt.Errorf("incomplete %s: %w", stage, io.ErrUnexpectedEOF)}
+}
+
+func (u *unmarshaler) Unmarshal(b *bufio.Reader) (gowarc.WarcRecord, int64, []error, error) {
+	magic, err := b.Peek(2)
+	if err != nil && (err != io.EOF || len(magic) == 0) {
+		return nil, 0, nil, err
+	}
+	r := b
+	var source *gzipSource
+	if magic[0] == 0x1f && (len(magic) == 1 || magic[1] == 0x8b) {
+		source = &gzipSource{input: b}
+		if u.gz == nil {
+			u.gz, err = gzip.NewReader(source)
+		} else {
+			err = u.gz.Reset(source)
+		}
 		if err != nil {
-			return false, nil, offset, err
+			if source.err == io.EOF && (err == io.EOF || err == io.ErrUnexpectedEOF) {
+				tail := incomplete(gowarc.GzipHeader, -1, -1)
+				tail.Final = true
+				return nil, 0, nil, tail
+			}
+			return nil, 0, nil, fmt.Errorf("invalid ARC gzip header: %w", err)
 		}
-
+		u.gz.Multistream(false)
+		r = bufio.NewReader(u.gz)
+	}
+	wr, validation, err := u.readRecord(r, source)
+	if source != nil {
+		if err == nil {
+			extra, readErr := io.Copy(io.Discard, r)
+			switch {
+			case extra != 0:
+				err = fmt.Errorf("unexpected %d bytes after ARC record delimiter in gzip member", extra)
+			case readErr == io.ErrUnexpectedEOF && source.err == io.EOF:
+				n := wr.Block().Size()
+				err = incomplete(gowarc.GzipTrailer, n, n)
+			default:
+				err = readErr
+			}
+		}
+		closeErr := u.gz.Close()
+		// Close may repeat the decompressor's read error.
+		repeatedEOF := closeErr == io.ErrUnexpectedEOF && source.err == io.EOF && errors.Is(err, io.ErrUnexpectedEOF)
+		if closeErr != nil && !repeatedEOF {
+			err = errors.Join(err, closeErr)
+		}
+	}
+	if tail, ok := err.(*gowarc.IncompleteRecordError); ok {
 		switch {
-		case magic[0] == 0x1f && magic[1] == 0x8b:
-			if u.gz == nil {
-				u.gz, err = gzip.NewReader(b)
-			} else {
-				err = u.gz.Reset(b)
-			}
-			if err != nil {
-				if _, err = b.Discard(1); err != nil {
-					return false, nil, offset, err
-				}
-				offset++
-				continue
-			}
-			u.gz.Multistream(false)
-			r = bufio.NewReader(u.gz)
-			isGzip = true
-			found = true
-
-		case bytes.HasPrefix(magic, []byte("http")):
-			fallthrough
-		case bytes.HasPrefix(magic, []byte("file")):
-			fallthrough
-		case bytes.HasPrefix(magic, []byte("dns")):
-			fallthrough
-		case bytes.HasPrefix(magic, []byte("ftp")):
-			r = b
-			found = true
-
+		case source == nil || source.err == io.EOF:
+			tail.Final = true
+		case source.err != nil:
+			err = errors.Join(err, source.err)
 		default:
-			if _, err = b.Discard(1); err != nil {
-				return false, nil, offset, err
+			_, next := b.Peek(1)
+			if next != nil && next != io.EOF {
+				err = errors.Join(err, next)
 			}
-			offset++
+			tail.Final = next == io.EOF
+		}
+		if u.retain && tail.Final {
+			return wr, 0, validation, err
 		}
 	}
-
-	if expectedRecordStartOffset != offset {
-		err = fmt.Errorf("expected start of record at offset: %d, but record was found at offset: %d",
-			expectedRecordStartOffset, offset)
+	if err != nil && wr != nil {
+		if closeErr := wr.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+		wr = nil
 	}
+	return wr, 0, validation, err
+}
 
-	return isGzip, r, offset, err
+func ended(err error, src *gzipSource) bool {
+	return err == io.EOF || (err == io.ErrUnexpectedEOF && src != nil && src.err == io.EOF)
+}
+
+func (u *unmarshaler) readRecord(r *bufio.Reader, src *gzipSource) (gowarc.WarcRecord, []error, error) {
+	line, err := r.ReadString('\n')
+	if err != nil {
+		if ended(err, src) {
+			for _, prefix := range []string{"http://", "https://", "dns:", "ftp://"} {
+				if len(line) > 0 && (strings.HasPrefix(line, prefix) || strings.HasPrefix(prefix, line)) {
+					return nil, nil, incomplete("ARC header", -1, -1)
+				}
+			}
+			err = fmt.Errorf("unrecognized trailing ARC bytes: %w", io.ErrUnexpectedEOF)
+		}
+		return nil, nil, fmt.Errorf("could not parse ARC record: %w", err)
+	}
+	var wr gowarc.WarcRecord
+	var validation []error
+	if strings.HasPrefix(line, "filedesc://") {
+		wr, validation, err = u.parseFileHeader(r, line)
+	} else {
+		wr, validation, err = u.parseRecord(r, line, src)
+	}
+	if err != nil {
+		return wr, validation, err
+	}
+	delimiter, readErr := r.ReadByte()
+	switch {
+	case readErr == io.EOF && src == nil: // Historical plain ARC files can omit this delimiter.
+	case ended(readErr, src):
+		n := wr.Block().Size()
+		err = incomplete("ARC delimiter", n, n)
+	case readErr != nil:
+		err = fmt.Errorf("could not read ARC record delimiter: %w", readErr)
+	case delimiter != '\n':
+		err = fmt.Errorf("invalid ARC record delimiter %q", delimiter)
+	}
+	return wr, validation, err
 }
 
 func (u *unmarshaler) parseFileHeader(r *bufio.Reader, l1 string) (gowarc.WarcRecord, []error, error) {
 	var read int
 	l2, err := r.ReadString('\n')
 	if err != nil {
-		return nil, nil, fmt.Errorf("could not parse ARC file header")
+		return nil, nil, fmt.Errorf("could not parse ARC file header: %w", err)
 	}
 	read += len(l2)
 
@@ -165,15 +189,14 @@ func (u *unmarshaler) parseFileHeader(r *bufio.Reader, l1 string) (gowarc.WarcRe
 	}
 	u.version = v
 
-	var recordType gowarc.RecordType
 	var url, contentType string
 	var date time.Time
 	var length int64
 
 	switch u.version {
 	case 1:
-		recordType, url, _, date, contentType, length, err = u.parseUrlRecordV1(l1)
-		if err != nil || recordType != gowarc.Warcinfo {
+		_, url, _, date, contentType, length, err = u.parseUrlRecordV1(l1)
+		if err != nil {
 			return nil, nil, err
 		}
 	default:
@@ -186,6 +209,9 @@ func (u *unmarshaler) parseFileHeader(r *bufio.Reader, l1 string) (gowarc.WarcRe
 	}
 	read += len(l3)
 	remaining := length - int64(read)
+	if remaining < 0 {
+		return nil, nil, errors.New("ARC file header exceeds declared length")
+	}
 
 	rb := gowarc.NewRecordBuilder(gowarc.Metadata, u.opts...)
 	rb.AddWarcHeader(gowarc.WarcTargetURI, url)
@@ -193,17 +219,20 @@ func (u *unmarshaler) parseFileHeader(r *bufio.Reader, l1 string) (gowarc.WarcRe
 	rb.AddWarcHeaderTime(gowarc.WarcDate, date)
 
 	if _, err = rb.WriteString(l1 + l2 + l3); err != nil {
-		_ = rb.Close()
+		if closeErr := rb.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
 		return nil, nil, err
 	}
 
-	c2 := NewLimitedCountingReader(r, remaining)
-	_, err = rb.ReadFrom(c2)
+	n, err := rb.ReadFrom(io.LimitReader(r, remaining))
+	if err == nil && n != remaining {
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
-		if err == io.ErrUnexpectedEOF {
-			err = io.EOF
+		if closeErr := rb.Close(); closeErr != nil {
+			err = errors.Join(err, closeErr)
 		}
-		_ = rb.Close()
 		return nil, nil, err
 	}
 
@@ -212,7 +241,7 @@ func (u *unmarshaler) parseFileHeader(r *bufio.Reader, l1 string) (gowarc.WarcRe
 	return wr, validation, err
 }
 
-func (u *unmarshaler) parseRecord(r *bufio.Reader, l1 string) (gowarc.WarcRecord, []error, error) {
+func (u *unmarshaler) parseRecord(r *bufio.Reader, l1 string, src *gzipSource) (gowarc.WarcRecord, []error, error) {
 	var recordType gowarc.RecordType
 	var url, ip, contentType string
 	var date time.Time
@@ -229,34 +258,47 @@ func (u *unmarshaler) parseRecord(r *bufio.Reader, l1 string) (gowarc.WarcRecord
 		return nil, nil, fmt.Errorf("unknown ARC record version: %d", u.version)
 	}
 
-	rb := gowarc.NewRecordBuilder(0, u.opts...)
-	rb.SetRecordType(recordType)
+	rb := gowarc.NewRecordBuilder(recordType, u.opts...)
 	rb.AddWarcHeader(gowarc.WarcTargetURI, url)
-	rb.AddWarcHeader(gowarc.ContentType, contentType)
 	rb.AddWarcHeaderTime(gowarc.WarcDate, date)
-	rb.AddWarcHeaderInt64(gowarc.ContentLength, length)
 	rb.AddWarcHeader(gowarc.WarcIPAddress, ip)
-
-	c2 := NewLimitedCountingReader(r, length)
-	_, err = rb.ReadFrom(c2)
-	if err != nil {
-		if err == io.ErrUnexpectedEOF {
-			err = io.EOF
-		}
-		_ = rb.Close()
-		return nil, nil, err
+	n, err := rb.ReadFrom(io.LimitReader(r, length))
+	if err == nil && n == length {
+		rb.AddWarcHeader(gowarc.ContentType, contentType)
+		return rb.Build()
 	}
-
-	return rb.Build()
+	if err == nil || ended(err, src) {
+		tail := incomplete("ARC block", length, n)
+		if u.retain {
+			// Keep a short HTTP message opaque until the shared raw rebuild.
+			rb.AddWarcHeader(gowarc.ContentType, "application/octet-stream")
+			wr, findings, buildErr := rb.Build()
+			if buildErr != nil {
+				return nil, findings, errors.Join(tail, buildErr)
+			}
+			wr.WarcHeader().Set(gowarc.ContentType, contentType)
+			wr.WarcHeader().SetInt64(gowarc.ContentLength, length)
+			return wr, findings, tail
+		}
+		err = tail
+	}
+	if closeErr := rb.Close(); closeErr != nil {
+		err = errors.Join(err, closeErr)
+	}
+	return nil, nil, err
 }
 
+var arcHeader = regexp.MustCompile(`^([^ ]+) ([^ ]+) (\d+) ([^ ]+) (\d+)\s*$`)
+
 func (u *unmarshaler) parseUrlRecordV1(l string) (gowarc.RecordType, string, string, time.Time, string, int64, error) {
-	reg := regexp.MustCompile(`([^ ]*) ([^ ]*) (\d*) ([^ ]*) (\d*)`)
-	subs := reg.FindStringSubmatch(l)
-	if len(subs) < 4 {
-		return 0, "", "", time.Time{}, "", 0, fmt.Errorf("could not parse ARC record from: %s", l)
+	subs := arcHeader.FindStringSubmatch(l)
+	if len(subs) != 6 {
+		return 0, "", "", time.Time{}, "", 0, errors.New("invalid ARC record header")
 	}
 	url := subs[1]
+	if !strings.HasPrefix(url, "http") && !strings.HasPrefix(url, "file") && !strings.HasPrefix(url, "dns") && !strings.HasPrefix(url, "ftp") {
+		return 0, "", "", time.Time{}, "", 0, errors.New("unrecognized ARC record")
+	}
 	ip := subs[2]
 	d := subs[3]
 	date, err := timestamp.Parse14(d)

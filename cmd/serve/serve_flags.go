@@ -7,9 +7,10 @@ import (
 	"strings"
 	"time"
 
-	indexcmd "github.com/nationallibraryofnorway/warchaeology/v5/cmd/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/captures"
+	indexcmd "github.com/nationallibraryofnorway/warchaeology/v7/cmd/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/captures"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -27,10 +28,12 @@ func (f ServeFlags) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().Lookup("index-format").Usage = "badger or zipnum"
 	cmd.Flags().Lookup("index-format").Changed = false
 	flags := cmd.Flags()
+	flags.String("warc-root", "", "serve referenced WARC files beneath this directory with a standalone capture index")
 	flags.String("collections-dir", "", "directory of independently writable collections")
-	flags.Int64("upload-max-bytes", 128<<20, "maximum decoded CDXJ request bytes")
-	flags.Int("upload-max-line", 1<<20, "maximum CDXJ line bytes")
+	flags.Int64("upload-max-bytes", 128<<20, "maximum decoded CDX upload bytes")
+	flags.Int("upload-max-line", 1<<20, "maximum bytes per uploaded index row")
 	flags.Duration("upload-timeout", 5*time.Minute, "maximum upload duration")
+	flags.Bool("skip-overflow-scans", false, "use only inline Badger rows for prefix, host and domain CDX queries")
 	flags.Int("query-scan-limit", 10000, "maximum captures examined by interactive queries")
 	flags.Int("query-result-limit", 10000, "maximum returned interactive captures")
 	flags.String("address", ":9999", "HTTP listen address")
@@ -42,8 +45,9 @@ func (f ServeFlags) AddFlags(cmd *cobra.Command) {
 	flags.Int("warcserver-prefix-max-records", 1000, "warcserver prefix result limit")
 }
 
-func (f ServeFlags) ToOptions() (*ServeOptions, error) {
+func (f ServeFlags) ToOptions(args ...string) (*ServeOptions, error) {
 	o := &ServeOptions{
+		warcRoot:        viper.GetString("warc-root"),
 		address:         viper.GetString("address"),
 		fulltext:        viper.GetBool("fulltext"),
 		playbackURLBase: viper.GetString("playback-url-base"),
@@ -51,11 +55,13 @@ func (f ServeFlags) ToOptions() (*ServeOptions, error) {
 		textRebuild:     viper.GetBool("fulltext-rebuild"),
 		collectionsDir:  viper.GetString("collections-dir"),
 		httpOptions: captures.Options{
-			MaxBytes:      viper.GetInt64("upload-max-bytes"),
-			MaxLine:       viper.GetInt("upload-max-line"),
-			UploadTimeout: viper.GetDuration("upload-timeout"),
-			ScanLimit:     viper.GetInt("query-scan-limit"),
-			ResultLimit:   viper.GetInt("query-result-limit"),
+			SkipOverflowScans: viper.GetBool("skip-overflow-scans"),
+			MaxBytes:          viper.GetInt64("upload-max-bytes"),
+			MaxLine:           viper.GetInt("upload-max-line"),
+			TempDir:           viper.GetString("index-tmp-dir"),
+			UploadTimeout:     viper.GetDuration("upload-timeout"),
+			ScanLimit:         viper.GetInt("query-scan-limit"),
+			ResultLimit:       viper.GetInt("query-result-limit"),
 		},
 		prefix:                strings.TrimRight(viper.GetString("path-prefix"), "/"),
 		format:                viper.GetString("index-format"),
@@ -66,7 +72,17 @@ func (f ServeFlags) ToOptions() (*ServeOptions, error) {
 		prefixLimit:           viper.GetInt("warcserver-prefix-max-records"),
 		waczMode:              viper.GetString("wacz-index"),
 	}
-	if o.waczMode == directWacz || o.collectionsDir != "" || o.format == zipnumFormat {
+	if len(args) == 1 && cdx.IsIndexFile(args[0]) {
+		o.flatPath = args[0]
+		o.mode = standaloneMode
+	} else if o.waczMode == directWacz {
+		o.mode = directWACZMode
+	} else if o.collectionsDir != "" {
+		o.mode = collectionsMode
+	} else if o.format == zipnumFormat {
+		o.mode = zipnumMode
+	}
+	if o.mode != nativeMode {
 		return o, nil
 	}
 	var err error

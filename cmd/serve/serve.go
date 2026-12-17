@@ -19,18 +19,18 @@ import (
 	"time"
 
 	"github.com/julienschmidt/httprouter"
-	indexcmd "github.com/nationallibraryofnorway/warchaeology/v5/cmd/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/fulltext"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/archiveapi"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/captures"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/coreserver"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/searchui"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/warcserver"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipnum"
+	indexcmd "github.com/nationallibraryofnorway/warchaeology/v7/cmd/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/archiveapi"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/captures"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/coreserver"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/searchui"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/warcserver"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipnum"
 	"github.com/spf13/cobra"
 )
 
@@ -42,10 +42,10 @@ func NewCmdServe() *cobra.Command {
 	flags := NewServeFlags()
 	cmd := &cobra.Command{
 		Use:               "serve [FILE/DIR...]",
-		Short:             "Serve a Badger index, zipnum cluster, or WACZ",
+		Short:             "Serve a Badger index, zipnum cluster, WACZ, or standalone CDX index",
 		ValidArgsFunction: flag.SuffixCompletionFn,
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
-			o, err := flags.ToOptions()
+			o, err := flags.ToOptions(args...)
 			if err != nil {
 				return err
 			}
@@ -66,7 +66,18 @@ func NewCmdServe() *cobra.Command {
 	return cmd
 }
 
+type serveMode int
+
+const (
+	nativeMode serveMode = iota
+	standaloneMode
+	directWACZMode
+	collectionsMode
+	zipnumMode
+)
+
 type ServeOptions struct {
+	mode                               serveMode
 	fulltext, textRebuild              bool
 	textDir, playbackURLBase           string
 	httpOptions                        captures.Options
@@ -79,11 +90,26 @@ type ServeOptions struct {
 	database                           cdxstore.Options
 	ingestion                          *indexcmd.IndexOptions
 	closer                             io.Closer
+	flatPath, warcRoot                 string
 	waczMode, waczPath                 string
 }
 
 func (o *ServeOptions) Complete(cmd *cobra.Command, args []string) error {
-	if o.waczMode == directWacz {
+	if o.mode != zipnumMode && flag.Explicit(cmd, "zipnum-dir") {
+		return errors.New("zipnum-dir requires index-format zipnum")
+	}
+	if o.mode == standaloneMode {
+		return onlyDirectFlags(cmd, "standalone index", map[string]bool{"warc-root": true, "address": true, "path-prefix": true, "read-only": true, "query-scan-limit": true, "query-result-limit": true, "help": true})
+	}
+	if o.warcRoot != "" {
+		return errors.New("warc-root requires a standalone index")
+	}
+	for _, arg := range args {
+		if cdx.IsIndexFile(arg) {
+			return errors.New("direct serving requires exactly one standalone index")
+		}
+	}
+	if o.mode == directWACZMode {
 		return o.completeDirect(cmd, args)
 	}
 	o.hasInputs = o.hasInputs || len(args) > 0
@@ -111,6 +137,9 @@ func (o *ServeOptions) Complete(cmd *cobra.Command, args []string) error {
 }
 
 func (o *ServeOptions) Validate() error {
+	if o.httpOptions.SkipOverflowScans && (o.format == zipnumFormat || o.waczMode == directWacz) {
+		return errors.New("skip-overflow-scans requires a Badger catalogue")
+	}
 	if o.playbackURLBase != "" {
 		base, err := url.Parse(o.playbackURLBase)
 		if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Hostname() == "" || base.User != nil || strings.ContainsAny(o.playbackURLBase, "?#\\") {
@@ -138,7 +167,7 @@ func (o *ServeOptions) Validate() error {
 	if o.prefix != "" && !strings.HasPrefix(o.prefix, "/") {
 		return fmt.Errorf("path-prefix must start with /")
 	}
-	if o.waczMode == directWacz {
+	if o.mode == directWACZMode || o.mode == standaloneMode {
 		return nil
 	}
 	if o.format == zipnumFormat {
@@ -182,10 +211,12 @@ func (o *ServeOptions) Close() error {
 }
 
 func (o *ServeOptions) Run(ctx context.Context) error {
-	switch {
-	case o.waczMode == directWacz:
+	switch o.mode {
+	case standaloneMode:
+		return o.runFlat(ctx)
+	case directWACZMode:
 		return o.runDirect(ctx)
-	case o.collectionsDir != "":
+	case collectionsMode:
 		opts := o.httpOptions
 		opts.Directory = o.collectionsDir
 		opts.Prefix = o.prefix
@@ -196,7 +227,7 @@ func (o *ServeOptions) Run(ctx context.Context) error {
 		}
 		o.closer = handler
 		return run(ctx, o.address, guardBrowserWrites(handler), nil)
-	case o.format == zipnumFormat:
+	case zipnumMode:
 		return o.runZipnum(ctx)
 	default:
 		return o.runNative(ctx)
@@ -359,8 +390,10 @@ func (o *ServeOptions) databaseHandler(ctx context.Context, db *cdxstore.DB) htt
 	opts.Prefix = o.prefix
 	opts.ReadOnly = o.readOnly
 	native, _ := captures.New(ctx, opts, db)
-	consoleCDX := cdx.ConsoleCDXHandler(db, native.ScanLimit, native.ResultLimit)
-	archives := archiveapi.New(db, native.ScanLimit, native.ResultLimit)
+	queryOptions := native.QueryOptions(db)
+	archives := archiveapi.New(db, queryOptions)
+	queryOptions.Console = true
+	consoleCDX := queryOptions.Handler(db)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path, ok := strings.CutPrefix(r.URL.Path, o.prefix)
 		if !ok || !strings.HasPrefix(path, "/") {

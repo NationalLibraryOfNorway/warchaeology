@@ -3,21 +3,52 @@ title: "warc redupe"
 ---
 ## warc redupe
 
-Reorganize WARC records by year, month or day
+Build deduplicated WARC collections by UTC time interval
 
 ### Synopsis
 
-Group records by their WARC-Date, using UTC and --interval (year, month or day).
-Resolve revisits and deduplicate within each period so each collection can be
-replayed independently. Use --audit to check the source collection before rewriting.
+Build a new WARC collection for each UTC period (default: calendar year).
+Each record's WARC-Date determines its period. Directories use the period
+start in UTC. Boundaries extend in both directions from --anchor.
+Use whole numbers, for example P1Y6M or PT1H30M. Each boundary applies
+calendar months first, clamping to the last day when needed, then adds
+days and clock time. Date-only anchors use midnight UTC.
+Weeks start on Thursday by default. Use --anchor 1970-01-05 for Mondays.
+
+Redupe resolves existing revisits against the supplied source WARCs. Within
+each period it stores the first eligible copy of a payload in full. Later
+captures with the same payload can refer to that copy when the space savings
+meet --min-size-gain. For example, if January's first capture refers to a body
+stored in December, redupe writes the body into January's collection. January
+can then be replayed independently. Include the source WARCs that hold those
+referenced payloads, even when they come from an earlier period.
+
+Use --one-to-one to retain each input basename within each period. A file
+spanning multiple periods produces one WARC in each affected directory.
+
+Files are processed in path order by default. With --concurrency greater
+than one, donor selection can vary. Redupe retries forward references after
+scanning the inputs. Unresolved revisits prevent publication of their periods.
+
+Use --audit for a reference and dependency preview. Add --verify-payloads for
+verified rewrite counts or full staged payload verification. Use --manifest
+to record source-to-output mappings.
 
 ```
 warc redupe SOURCE... [flags]
 ```
 
+### Examples
+
+```
+  warc redupe --recursive --interval month --output-dir monthly/ sources/
+  warc redupe --interval P3M --anchor 2020-02-01 --output-dir quarters/ sources/
+```
+
 ### Options
 
 ```
+      --anchor string                   UTC boundary (YYYY-MM-DD or YYYY-MM-DDThh:mm:ss, defaults to 1970-01-01)
       --audit[=true|false]              plan without writing replacement WARCs
       --close-input-file-hook string    command to run after closing each input file; the command receives these environment variables:
                                             WARC_COMMAND contains the subcommand name
@@ -35,10 +66,10 @@ warc redupe SOURCE... [flags]
                                             WARC_ERROR_COUNT contains the number of errors found if the file was validated and the validation failed
   -z, --compress[=true|false]           enable gzip compression for WARC output files (default true)
       --compression-level int           gzip compression level (1-9, -1 uses the gzip library default) (default -1)
-  -c, --concurrency int                 number of input files to process in parallel (default 21)
+  -c, --concurrency int                 number of input files to process in parallel (default 1)
   -C, --concurrent-writers int          maximum number of WARC files written concurrently.
                                         This may create at least this many output files even with a single input file. (default 16)
-      --default-date string             fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-11-18")
+      --default-date string             fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-11-26")
       --file-size string                maximum size of each WARC output file (default "1GB")
       --flush[=true|false]              sync each WARC file to disk after every record
       --ftp-pool-size int32             size of the FTP connection pool (default 1)
@@ -51,13 +82,11 @@ warc redupe SOURCE... [flags]
                                             ftp://user:password@host:port (endpoint only; optional trailing /)
                                         FTP paths belong in command arguments; URL queries and fragments are not supported.
 
-      --interval string                 group records by UTC year, month or day (default "year")
+      --interval string                 ISO 8601 period (PnYnMnDTnHnMnS or PnW) or year, month, day (default "year")
+      --manifest[=true|false]           write a source-to-output manifest for each published period
       --min-size-gain string            minimum payload size saving required to emit a revisit (default "2KB")
-      --name-generator string           name generator strategy.
-                                        With 'identity', the input filename is reused for output (prefix/suffix may still change),
-                                        and exactly one output file is created per input file. (default "default")
-      --one-to-one[=true|false]         write each input file to exactly one output file.
-                                        Equivalent to: --concurrent-writers=1 --file-size=0 --name-generator=identity
+      --name-generator string           output naming strategy (default or identity, equivalent to --one-to-one) (default "default")
+      --one-to-one[=true|false]         keep each input basename in each UTC period (one file per input per period)
       --open-input-file-hook string     command to run before opening each input file; the command receives these environment variables:
                                             WARC_COMMAND contains the subcommand name
                                             WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
@@ -79,7 +108,7 @@ warc redupe SOURCE... [flags]
                                         With --name-generator=identity, only the first record date is used per input file.
       --suffixes strings                only process files with these suffixes (default [.warc,.warc.gz])
   -s, --symlinks[=true|false]           follow symbolic links while walking
-      --verify-payloads[=true|false]    verify payload digests during audit (always enabled for rewriting)
+      --verify-payloads[=true|false]    verify preview payloads or fully verify staged output
       --warc-version string             WARC version used for generated files (default "1.1")
 ```
 

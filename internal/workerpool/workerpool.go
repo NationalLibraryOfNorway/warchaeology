@@ -9,26 +9,28 @@ import (
 )
 
 type WorkerPool struct {
-	Jobs        chan<- func()
-	pending     sync.WaitGroup
-	waitGroup   sync.WaitGroup
-	concurrency int
-	ctx         context.Context
+	jobs    chan func()
+	pending sync.WaitGroup
+	workers sync.WaitGroup
+	ctx     context.Context
 }
 
 func New(ctx context.Context, concurrency int) *WorkerPool {
-	jobs := make(chan func(), concurrency)
+	pool := &WorkerPool{ctx: ctx}
 
-	pool := &WorkerPool{
-		Jobs:        jobs,
-		concurrency: concurrency,
-		ctx:         ctx,
+	if concurrency <= 0 {
+		return pool
 	}
 
+	pool.jobs = make(chan func(), concurrency)
+
 	for range concurrency {
-		pool.waitGroup.Go(func() {
-			for job := range jobs {
-				job()
+		pool.workers.Go(func() {
+			for job := range pool.jobs {
+				if pool.ctx.Err() == nil {
+					job()
+				}
+				pool.pending.Done()
 			}
 		})
 	}
@@ -36,35 +38,34 @@ func New(ctx context.Context, concurrency int) *WorkerPool {
 	return pool
 }
 
-func (pool *WorkerPool) CloseWait() {
-	close(pool.Jobs)
-	pool.waitGroup.Wait()
-}
-
-// Wait waits for previously submitted jobs while keeping the pool open.
-func (pool *WorkerPool) Wait() { pool.pending.Wait() }
-
-// Submit returns the context error if cancellation prevents accepting work.
 func (pool *WorkerPool) Submit(fn func()) error {
 	if err := pool.ctx.Err(); err != nil {
 		return err
 	}
-	if pool.concurrency == 0 {
+
+	if pool.jobs == nil {
 		fn()
 		return nil
 	}
+
 	pool.pending.Add(1)
-	job := func() {
-		defer pool.pending.Done()
-		if pool.ctx.Err() == nil {
-			fn()
-		}
-	}
+
 	select {
+	case pool.jobs <- fn:
+		return nil
 	case <-pool.ctx.Done():
 		pool.pending.Done()
 		return pool.ctx.Err()
-	case pool.Jobs <- job:
-		return nil
+	}
+}
+
+func (pool *WorkerPool) Wait() {
+	pool.pending.Wait()
+}
+
+func (pool *WorkerPool) CloseWait() {
+	if pool.jobs != nil {
+		close(pool.jobs)
+		pool.workers.Wait()
 	}
 }

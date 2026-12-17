@@ -5,17 +5,18 @@ package arcreader
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"iter"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
+	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/spf13/afero"
 )
 
 type ArcFileReader struct {
 	file           afero.File
 	initialOffset  int64
-	warcReader     gowarc.Unmarshaler
+	warcReader     *unmarshaler
 	countingReader *CountingReader
 	bufferedReader *bufio.Reader
 }
@@ -28,11 +29,11 @@ func NewArcFileReader(fs afero.Fs, filename string, offset int64, opts ...gowarc
 
 	wf := &ArcFileReader{
 		file:       file,
-		warcReader: NewUnmarshaler(opts...),
+		warcReader: &unmarshaler{opts: opts},
 	}
 	_, err = file.Seek(offset, 0)
 	if err != nil {
-		return nil, err
+		return nil, errors.Join(err, file.Close())
 	}
 
 	wf.countingReader = NewCountingReader(file)
@@ -40,6 +41,9 @@ func NewArcFileReader(fs afero.Fs, filename string, offset int64, opts ...gowarc
 	wf.bufferedReader = bufio.NewReaderSize(wf.countingReader, 4*1024)
 	return wf, nil
 }
+
+// RetainPartialRecords transfers ownership of a final incomplete block to the caller.
+func (wf *ArcFileReader) RetainPartialRecords() { wf.warcReader.retain = true }
 
 func (wf *ArcFileReader) Next() (gowarc.Record, error) {
 	positionBefore := wf.initialOffset + wf.countingReader.N() - int64(wf.bufferedReader.Buffered())
@@ -52,8 +56,7 @@ func (wf *ArcFileReader) Next() (gowarc.Record, error) {
 
 	return gowarc.Record{
 		WarcRecord: record,
-		Offset:     offset,
-		Size:       size,
+		Position:   gowarc.Position{Offset: offset, Size: size, Space: gowarc.Physical},
 		Validation: validation,
 	}, err
 }

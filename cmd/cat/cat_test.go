@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 )
 
 var (
@@ -57,7 +57,7 @@ func TestWriteWarcRecord(t *testing.T) {
 			}
 
 			var want []byte
-			var warcFileReader *gowarc.WarcFileReader
+			var warcFileReader *gowarc.Reader
 
 			if filepath.Ext(testFile) == ".gz" {
 				f, err := os.Open(testFile)
@@ -88,7 +88,7 @@ func TestWriteWarcRecord(t *testing.T) {
 				}
 
 				// read uncompressed WARC file to get uncompressed offset
-				warcFileReader, err = gowarc.NewWarcFileReaderFromStream(gzipReader, 0, gowarc.WithAddMissingDigest(false))
+				warcFileReader, err = gowarc.NewReader(gzipReader, gowarc.ReaderConfig{}, gowarc.WithAddMissingDigest(false))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -99,7 +99,7 @@ func TestWriteWarcRecord(t *testing.T) {
 				}()
 			} else {
 				// open WARC file reader
-				warcFileReader, err = gowarc.NewWarcFileReader(testFile, 0, gowarc.WithAddMissingDigest(false))
+				warcFileReader, err = gowarc.Open(testFile, gowarc.ReaderConfig{}, gowarc.WithAddMissingDigest(false))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -130,6 +130,7 @@ func TestWriteWarcRecord(t *testing.T) {
 				}
 
 				err := catWriter.writeWarcRecord(got, record.WarcRecord)
+				testcheck.Close(t, record)
 				if err != nil {
 					t.Errorf("writeWarcRecord() error = %v", err)
 				}
@@ -183,5 +184,37 @@ func TestCompressedRecordReturnsFinalizationError(t *testing.T) {
 	err := o.handleRecord(&dst, gowarc.Record{})
 	if !errors.Is(err, io.ErrClosedPipe) || dst.Len() != 10 {
 		t.Fatalf("wrote %d bytes, got %v", dst.Len(), err)
+	}
+}
+
+func TestChunkedOutput(t *testing.T) {
+	const header = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nTrailer: X-End\r\n\r\n"
+	const body = "2\r\nab\r\n1\r\nc\r\n0\r\nX-End: yes\r\n\r\n"
+	b := gowarc.NewRecordBuilder(gowarc.Response)
+	b.AddWarcHeader(gowarc.WarcTargetURI, "https://example.org/")
+	b.AddWarcHeader(gowarc.ContentType, "application/http; msgtype=response")
+	if _, err := b.WriteString(header + body); err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := b.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, rec)
+	for _, tc := range []struct {
+		writer writer
+		want   string
+	}{
+		{writer{showProtocolHeader: true, showPayload: true}, header + body},
+		{writer{showProtocolHeader: true}, header},
+		{writer{showPayload: true}, "abc"},
+	} {
+		var out bytes.Buffer
+		if err := tc.writer.writeWarcRecord(&out, rec); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != tc.want+CRLF+CRLF {
+			t.Errorf("writer %+v: got %q", tc.writer, out.String())
+		}
 	}
 }

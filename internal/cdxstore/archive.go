@@ -13,10 +13,10 @@ import (
 	"os"
 	"time"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
 )
 
 var ErrArchiveChanged = errors.New("archive source changed; reindex before replay")
@@ -164,7 +164,7 @@ func (d *DB) VisitCapturesByTarget(ctx context.Context, uri string, date time.Ti
 	d.visibility.RLock()
 	defer d.visibility.RUnlock()
 	key := cdx.CanonicalKey(uri) + " " + timestamp.Format14(date) + "."
-	if err := d.scan(ctx, key, key+"\xff", collect); err != nil {
+	if err := d.scan(ctx, key, key+"\xff", collect, d.kv.Scan); err != nil {
 		return err
 	}
 	return d.scanCaptureRefs(ctx, targetPrefix(uri, date), collect)

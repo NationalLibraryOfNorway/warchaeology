@@ -7,11 +7,11 @@ import (
 	"testing"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 )
 
-func TestDigestIndex_IsRevisit_FirstInsertThenLookup(t *testing.T) {
+func TestDigestIndex_ClaimDonor_FirstInsertThenLookup(t *testing.T) {
 	idx, err := NewDigestIndex(t.TempDir(), true, true)
 	if err != nil {
 		t.Fatal(err)
@@ -25,7 +25,7 @@ func TestDigestIndex_IsRevisit_FirstInsertThenLookup(t *testing.T) {
 		TargetUri:      "http://www.example.com",
 	}
 
-	got, err := idx.IsRevisit("digest-key", ref)
+	got, err := idx.ClaimDonor("digest-key", ref)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestDigestIndex_IsRevisit_FirstInsertThenLookup(t *testing.T) {
 		t.Fatalf("expected nil on first insert, got: %+v", got)
 	}
 
-	got, err = idx.IsRevisit("digest-key", ref)
+	got, err = idx.ClaimDonor("digest-key", ref)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestDigestIndex_IsRevisit_FirstInsertThenLookup(t *testing.T) {
 	}
 }
 
-func TestDigestIndex_IsRevisit_CorruptValue(t *testing.T) {
+func TestDigestIndex_ClaimDonor_CorruptValue(t *testing.T) {
 	idx, err := NewDigestIndex(t.TempDir(), true, true)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestDigestIndex_IsRevisit_CorruptValue(t *testing.T) {
 		TargetUri:      "http://www.example.com",
 	}
 
-	got, err := idx.IsRevisit("corrupt", ref)
+	got, err := idx.ClaimDonor("corrupt", ref)
 	if err == nil {
 		t.Fatalf("expected error for corrupt index value")
 	}

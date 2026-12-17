@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/wacz"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/wacz"
 )
 
 func TestDirectWACZRoutes(t *testing.T) {
@@ -45,12 +45,14 @@ func TestDirectWACZRoutes(t *testing.T) {
 		return w
 	}
 	cdx := request(http.MethodGet, "/archives/cdx?url=https://example.com/&output=json", "")
-	var result map[string]any
+	var result struct {
+		Filename string `json:"filename"`
+	}
 	if err := json.Unmarshal(cdx.Body.Bytes(), &result); err != nil || cdx.Code != http.StatusOK {
 		t.Fatalf("lookup: %d %s %v", cdx.Code, cdx.Body, err)
 	}
-	raw, ok := result["filename"].(string)
-	if !ok {
+	raw := result.Filename
+	if raw == "" {
 		t.Fatalf("missing virtual filename: %v", result)
 	}
 	path := "/archives/" + raw

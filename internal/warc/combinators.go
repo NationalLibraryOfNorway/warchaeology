@@ -4,50 +4,117 @@
 package warc
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"iter"
 	"log/slog"
+	"slices"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filter"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filter"
 )
 
-// Records skips recoverable read failures before record selection.
-func Records(ctx context.Context, reader *gowarc.WarcFileReader, force bool, path string) iter.Seq2[gowarc.Record, error] {
-	if !force {
-		return reader.Records()
+// NewReader applies CLI scan settings. Exact lookups bypass recovery.
+func NewReader(input io.Reader, offset int64, force, sequential bool, options ...gowarc.WarcRecordOption) (*gowarc.Reader, error) {
+	cfg := gowarc.ReaderConfig{Offset: offset}
+	if sequential {
+		cfg.Mode = gowarc.Sequential
 	}
+	if force {
+		options = append(slices.Clip(options), gowarc.WithRecordRecovery())
+	}
+	return gowarc.NewReader(input, cfg, options...)
+}
+
+// LogRecovery reports recovery findings for commands without a per-file result.
+func LogRecovery(path string) func(error) {
+	return func(err error) {
+		slog.Warn("WARC recovery", "path", path, "error", err)
+	}
+}
+
+// RawFallback identifies a complete block with no verified parsed representation.
+func RawFallback(validation []error) bool {
+	for _, finding := range validation {
+		if _, ok := finding.(*gowarc.RawBlockFallbackError); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// ReportValidation forwards ordinary validation findings after selection.
+// Records has already reported recovery, including for filtered records.
+func ReportValidation(rec gowarc.Record, report func(error)) {
+	for _, finding := range rec.Validation {
+		switch finding.(type) {
+		case *gowarc.SkippedBytesError, *gowarc.RawBlockFallbackError:
+			continue
+		}
+		report(ErrorFrom(rec, finding))
+	}
+}
+
+// Records reports recovery before selection and retains the original findings
+// for consumers that need to distinguish raw and parsed blocks. Consumers own
+// successful reads. A terminal error carries only metadata.
+func Records(ctx context.Context, reader *gowarc.Reader, report func(error)) iter.Seq2[gowarc.Record, error] {
+	return ProcessRecords(ctx, reader.Records(), report, nil)
+}
+
+// ProcessRecords lets conversion inspect a terminal record before it is closed.
+// The callback borrows the input and can return a fresh replacement or omit it.
+func ProcessRecords(ctx context.Context, input iter.Seq2[gowarc.Record, error], report func(error), terminal func(gowarc.Record, error) (gowarc.WarcRecord, error)) iter.Seq2[gowarc.Record, error] {
 	return func(yield func(gowarc.Record, error) bool) {
-		var last int64 = -1
-		for {
-			if err := ctx.Err(); err != nil {
-				yield(gowarc.Record{}, err)
-				return
-			}
-			rec, err := reader.Next()
-			if err == io.EOF {
-				return
-			}
-			if err != nil {
-				closeErr := rec.Close()
-				if closeErr != nil || rec.Offset <= last {
-					yield(rec, errors.Join(err, closeErr))
-					return
+		if err := ctx.Err(); err != nil {
+			yield(gowarc.Record{}, err)
+			return
+		}
+		for rec, err := range input {
+			for _, finding := range rec.Validation {
+				switch cause := finding.(type) {
+				case *gowarc.SkippedBytesError:
+					report(ErrorFrom(rec, fmt.Errorf("gap [%d, %d): %w", rec.Offset-cause.Count, rec.Offset, cause)))
+				case *gowarc.RawBlockFallbackError:
+					report(ErrorFrom(rec, cause))
 				}
-				slog.Warn("Skipping malformed record", "path", path, "offset", rec.Offset, "error", err)
-				last = rec.Offset
-				continue
+			}
+			if err != nil && terminal != nil && ctx.Err() == nil {
+				replacement, failure := terminal(rec, err)
+				err = errors.Join(failure, closeRecord(&rec))
+				rec.WarcRecord = replacement
+				if err == nil && replacement == nil {
+					break
+				}
+			}
+			if err != nil || ctx.Err() != nil {
+				err = errors.Join(err, ctx.Err(), closeRecord(&rec))
+				yield(rec, err)
+				return
 			}
 			if !yield(rec, nil) {
 				return
 			}
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		// Cancellation may have happened during the final read at EOF.
+		if err := ctx.Err(); err != nil {
+			yield(gowarc.Record{}, err)
 		}
 	}
+}
+
+// Leave the offset and size available for diagnostics without passing a
+// closed block to the next stage, even when Close itself fails.
+func closeRecord(rec *gowarc.Record) error {
+	err := rec.Close()
+	rec.WarcRecord = nil
+	return err
 }
 
 func Filter(seq iter.Seq2[gowarc.Record, error], accept func(gowarc.Record) bool) iter.Seq2[gowarc.Record, error] {
@@ -61,7 +128,10 @@ func Filter(seq iter.Seq2[gowarc.Record, error], accept func(gowarc.Record) bool
 				return
 			}
 			if !accept(rec) {
-				_ = rec.Close()
+				if err := closeRecord(&rec); err != nil {
+					yield(rec, err)
+					return
+				}
 				continue
 			}
 			if !yield(rec, nil) {
@@ -111,7 +181,10 @@ func Nth(seq iter.Seq2[gowarc.Record, error], n int) iter.Seq2[gowarc.Record, er
 				yield(rec, nil)
 				return
 			}
-			_ = rec.Close()
+			if err := closeRecord(&rec); err != nil {
+				yield(rec, err)
+				return
+			}
 		}
 	}
 }
@@ -130,7 +203,10 @@ func Skip(seq iter.Seq2[gowarc.Record, error], n int) iter.Seq2[gowarc.Record, e
 			}
 			if skipped < n {
 				skipped++
-				_ = rec.Close()
+				if err := closeRecord(&rec); err != nil {
+					yield(rec, err)
+					return
+				}
 				continue
 			}
 			if !yield(rec, nil) {
@@ -226,58 +302,4 @@ func Not(predicate func(gowarc.Record) bool) func(gowarc.Record) bool {
 	return func(record gowarc.Record) bool {
 		return !predicate(record)
 	}
-}
-
-// CheckCoverage verifies physical framing as records pass through, before filtering.
-func CheckCoverage(seq iter.Seq2[gowarc.Record, error], file io.ReaderAt, size int64) iter.Seq2[gowarc.Record, error] {
-	return func(yield func(gowarc.Record, error) bool) {
-		var coverage Coverage
-		for rec, err := range seq {
-			if err == nil {
-				if e := coverage.Add(file, rec); e != nil {
-					err = errors.Join(e, rec.Close())
-				}
-			}
-			if !yield(rec, err) || err != nil {
-				return
-			}
-		}
-		if err := coverage.Finish(file, size); err != nil {
-			yield(gowarc.Record{Offset: int64(coverage)}, err)
-		}
-	}
-}
-
-// Coverage tracks the physical end of parsed records, including gzip framing.
-type Coverage int64
-
-func (c *Coverage) Add(file io.ReaderAt, r gowarc.Record) error {
-	if err := c.Finish(file, r.Offset); err != nil {
-		return err
-	}
-	if r.Size <= 0 {
-		return fmt.Errorf("unparsed archive bytes at offset %d", *c)
-	}
-	*c = Coverage(r.Offset + r.Size)
-	return nil
-}
-
-// Some producers leave extra line endings between records or at EOF.
-func (c Coverage) Finish(file io.ReaderAt, size int64) error {
-	for int64(c) < size {
-		var framing [256]byte
-		n := min(int64(len(framing)), size-int64(c))
-		b := framing[:n]
-		if _, err := file.ReadAt(b, int64(c)); err != nil {
-			return err
-		}
-		if len(bytes.Trim(b, "\r\n")) != 0 {
-			break
-		}
-		c += Coverage(n)
-	}
-	if int64(c) != size {
-		return fmt.Errorf("incomplete archive: parsed %d of %d bytes", c, size)
-	}
-	return nil
 }

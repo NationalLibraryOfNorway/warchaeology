@@ -9,26 +9,30 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/arcreader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/version"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/arcreader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 type ConvertArcOptions struct {
+	tail               conversion.TailPolicy
+	readProfile        string
+	builderOptions     []gowarc.WarcRecordOption
 	Paths              []string
 	Concurrency        int
-	MinWARCDiskFree    int64
+	MinWARCDiskFree    bytesize.Size
 	WarcWriterConfig   *warcwriterconfig.WarcWriterConfig
 	WarcRecordOptions  []gowarc.WarcRecordOption
 	FileWalker         *filewalker.FileWalker
@@ -78,6 +82,7 @@ func NewConvertArcFlags() ConvertArcFlags {
 }
 
 func (f ConvertArcFlags) AddFlags(cmd *cobra.Command) {
+	conversion.AddTailFlag(cmd)
 	f.FileWalkerFlags.AddFlags(cmd, flag.WithDefaultSuffixes([]string{".arc", ".arc.gz"}))
 	f.OutputHookFlags.AddFlags(cmd)
 	f.InputHookFlags.AddFlags(cmd)
@@ -90,6 +95,15 @@ func (f ConvertArcFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (f ConvertArcFlags) ToConvertArcOptions() (_ *ConvertArcOptions, err error) {
+	tail, err := conversion.TailFromFlags()
+	if err != nil {
+		return nil, err
+	}
+	diskFree, err := f.UtilFlags.MinFreeDisk()
+	if err != nil {
+		return nil, err
+	}
+
 	openInputFileHook, err := f.InputHookFlags.ToOpenInputFileHook()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create open input file hook: %w", err)
@@ -107,13 +121,14 @@ func (f ConvertArcFlags) ToConvertArcOptions() (_ *ConvertArcOptions, err error)
 	}
 
 	o := &ConvertArcOptions{
-		WarcRecordOptions:  f.WarcRecordOptionFlags.ToWarcRecordOptions(),
+		WarcRecordOptions:  f.WarcRecordOptionFlags.FullReadOptions(),
+		tail:               tail,
 		Concurrency:        f.ConcurrencyFlags.Concurrency(),
 		OpenInputFileHook:  openInputFileHook,
 		CloseInputFileHook: closeInputFileHook,
 		Paths:              fileList,
 		ContinueOnError:    f.ErrorFlags.ContinueOnError(),
-		MinWARCDiskFree:    f.UtilFlags.MinFreeDisk(),
+		MinWARCDiskFree:    diskFree,
 	}
 	defer func() {
 		if err != nil {
@@ -141,9 +156,11 @@ func (f ConvertArcFlags) ToConvertArcOptions() (_ *ConvertArcOptions, err error)
 			_, err := recordBuilder.WriteString(payload.String())
 			return err
 		}
-		warcWriterConfig.WarcFileWriterOptions = append(warcWriterConfig.WarcFileWriterOptions, gowarc.WithWarcInfoFunc(warcInfoFunc))
+		warcWriterConfig.FileWriterOptions = append(warcWriterConfig.FileWriterOptions, gowarc.WithWarcInfoFunc(warcInfoFunc))
 	}
 
+	o.readProfile = f.WarcRecordOptionFlags.ReadProfile() + ";arc;tail=" + string(tail)
+	o.builderOptions = []gowarc.WarcRecordOption{gowarc.WithVersion(warcWriterConfig.WarcVersion), gowarc.WithBufferTmpDir(f.WarcRecordOptionFlags.TempDir())}
 	o.WarcRecordOptions = append(o.WarcRecordOptions,
 		gowarc.WithVersion(warcWriterConfig.WarcVersion),
 		gowarc.WithAddMissingDigest(true),
@@ -213,6 +230,7 @@ func (o *ConvertArcOptions) Validate() error {
 // The caller must close the options after Run returns.
 func (o *ConvertArcOptions) Run() error {
 	runner := conversion.RunOptions{
+		ReadProfile: o.readProfile,
 		Walker:      o.FileWalker,
 		Index:       o.FileIndex,
 		Writer:      o.WarcWriterConfig,
@@ -232,12 +250,19 @@ func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileNam
 	if err != nil {
 		return nil, fmt.Errorf("failed to create arc file reader: %w", err)
 	}
-	defer func() { _ = arcFileReader.Close() }()
+	defer func() { resultErr = errors.Join(resultErr, arcFileReader.Close()) }()
 
-	var writer *gowarc.WarcFileWriter
+	var writer warcwriterconfig.Writer
 
-	records := warc.Compose(arcFileReader.Records(), nil, 0, 0)
+	if o.tail == conversion.Salvage {
+		arcFileReader.RetainPartialRecords()
+	}
+	recovery := conversion.Recovery{Format: "ARC", Policy: o.tail, Builder: o.builderOptions}
+	records := recovery.Records(ctx, arcFileReader.Records(), fileName, result)
 	for record, err := range records {
+		if ctx.Err() != nil {
+			return result, errors.Join(err, ctx.Err(), record.Close())
+		}
 		if err != nil {
 			return result, warc.ErrorFrom(record, err)
 		}
@@ -260,20 +285,10 @@ func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileNam
 	return result, nil
 }
 
-func (o *ConvertArcOptions) handleRecord(warcFileWriter *gowarc.WarcFileWriter, record gowarc.Record, result stat.Result) (resultErr error) {
+func (o *ConvertArcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
-	result.IncrRecords()
+	warc.ReportValidation(record, result.AddError)
 
-	if len(record.Validation) > 0 {
-		for _, err := range record.Validation {
-			result.AddError(warc.ErrorFrom(record, err))
-		}
-	}
-
-	writeResponse := warcFileWriter.Write(record.WarcRecord)
-	if len(writeResponse) > 0 {
-		return writeResponse[0].Err
-	}
-	return nil
+	return conversion.WriteRecord(warcFileWriter, record.WarcRecord, result)
 }

@@ -9,18 +9,19 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/version"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
-	"github.com/nationallibraryofnorway/warchaeology/v5/nedlibreader"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v7/nedlibreader"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -31,7 +32,7 @@ type ConvertNedlibOptions struct {
 	FileWalker         *filewalker.FileWalker
 	WarcWriterConfig   *warcwriterconfig.WarcWriterConfig
 	FileIndex          *index.FileIndex
-	MinWARCDiskFree    int64
+	MinWARCDiskFree    bytesize.Size
 	Concurrency        int
 	ContinueOnError    bool
 	WarcRecordOptions  []gowarc.WarcRecordOption
@@ -125,7 +126,7 @@ func (f ConvertNedlibFlags) ToOptions() (_ *ConvertNedlibOptions, err error) {
 		_, err := wr.WriteString(warcHeader.String())
 		return err
 	}
-	warcWriterConfig.WarcFileWriterOptions = append(warcWriterConfig.WarcFileWriterOptions, gowarc.WithWarcInfoFunc(warcInfoFunc))
+	warcWriterConfig.FileWriterOptions = append(warcWriterConfig.FileWriterOptions, gowarc.WithWarcInfoFunc(warcInfoFunc))
 
 	o.WarcRecordOptions = []gowarc.WarcRecordOption{
 		gowarc.WithVersion(warcWriterConfig.WarcVersion),
@@ -217,12 +218,15 @@ func (o *ConvertNedlibOptions) handleFile(ctx context.Context, fs afero.Fs, file
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = nedlibReader.Close() }()
+	defer func() { resultErr = errors.Join(resultErr, nedlibReader.Close()) }()
 
-	var writer *gowarc.WarcFileWriter
+	var writer warcwriterconfig.Writer
 
-	records := warc.Compose(nedlibReader.Records(), nil, 0, 0)
+	records := nedlibReader.Records()
 	for record, err := range records {
+		if ctx.Err() != nil {
+			return result, errors.Join(err, ctx.Err(), record.Close())
+		}
 		if err != nil {
 			return result, warc.ErrorFrom(record, err)
 		}
@@ -253,10 +257,8 @@ func (o *ConvertNedlibOptions) handleFile(ctx context.Context, fs afero.Fs, file
 	return result, nil
 }
 
-func (o *ConvertNedlibOptions) handleRecord(w *gowarc.WarcFileWriter, record gowarc.Record, result stat.Result) (resultErr error) {
+func (o *ConvertNedlibOptions) handleRecord(w warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
-
-	result.IncrRecords()
 
 	if len(record.Validation) > 0 {
 		for _, err := range record.Validation {
@@ -264,9 +266,5 @@ func (o *ConvertNedlibOptions) handleRecord(w *gowarc.WarcFileWriter, record gow
 		}
 	}
 
-	writeResponse := w.Write(record.WarcRecord)
-	if len(writeResponse) > 0 {
-		return writeResponse[0].Err
-	}
-	return nil
+	return conversion.WriteRecord(w, record.WarcRecord, result)
 }

@@ -12,19 +12,22 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/cat"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/console"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/convert"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/dedup"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/ls"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/redupe"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/serve"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/validate"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/version"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/zipnum"
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v5/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/cat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/console"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert"
+	convertwarc "github.com/nationallibraryofnorway/warchaeology/v7/cmd/convert/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/dedup"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/ls"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/recover"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/redupe"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/serve"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/validate"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/version"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/zipnum"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -37,11 +40,21 @@ func NewWarcCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "warc",
 		Short: "A tool for handling warc files",
-		Long:  ``,
+		Long: `Validate records with validate, or inspect revisit resolution across a collection with audit.
+Use convert warc to rewrite with different output settings, repair to correct individual records,
+and recover to stage and verify a recovered collection. Dedup writes eligible captures as revisits.
+Redupe builds independently replayable periods. Preview with redupe --audit and retain work with --index-dir.`,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			err := loadConfig(cmd.Flags())
 			if err != nil {
 				return err
+			}
+			// Cobra checks explicit flags. Check effective values from config and environment too.
+			if cmd.Flags().Lookup(flag.StrictValidation) != nil && viper.GetBool(flag.StrictValidation) && viper.GetBool(flag.LenientValidation) {
+				return fmt.Errorf("--strict and --lenient are mutually exclusive")
+			}
+			if cmd.Flags().Lookup(flag.SequentialGzip) != nil && viper.GetBool(flag.SequentialGzip) && viper.GetInt64(flag.Offset) != 0 {
+				return fmt.Errorf("--sequential-gzip is incompatible with a nonzero --offset")
 			}
 			endpoints := viper.GetStringSlice("ftp-endpoints")
 			if input := viper.GetString("input-file"); strings.HasPrefix(strings.ToLower(input), "ftp://") {
@@ -73,7 +86,7 @@ func NewWarcCommand() *cobra.Command {
 	cmd.AddCommand(validate.NewCmdValidate()) // validate
 	cmd.AddCommand(console.NewCmdConsole())   // console
 	cmd.AddCommand(convert.NewCmdConvert())   // convert
-	cmd.AddCommand(redupe.NewCmdRedupe(), redupe.NewCmdAudit())
+	cmd.AddCommand(redupe.NewCmdRedupe(), audit.NewCmdAudit(), recover.NewCmdRecover(), convertwarc.NewCmdRepair())
 	cmd.AddCommand(dedup.NewCmdDedup())     // dedup
 	cmd.AddCommand(version.NewCmdVersion()) // version
 

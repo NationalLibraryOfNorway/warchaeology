@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	index "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
 )
 
 func TestParse(t *testing.T) {
@@ -87,7 +87,7 @@ func TestParse(t *testing.T) {
 			want: &SearchRequest{
 				originalURI: "http://example.com/",
 				closest:     "20020101000000",
-				sort:        index.SortClosest,
+				sort:        cdx.SortClosest,
 			},
 		},
 	}

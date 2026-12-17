@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -14,21 +15,21 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
+	"strings"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/index/reset"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filter"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/fulltext"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/workerpool"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/index/reset"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -38,7 +39,7 @@ func NewCmdIndex() *cobra.Command {
 	flags := NewIndexFlags()
 	cmd := &cobra.Command{
 		Use:               "index FILE/DIR...",
-		Short:             "Index WARC captures",
+		Short:             "Index archives or convert capture indexes",
 		ValidArgsFunction: flag.SuffixCompletionFn,
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			o, err := flags.ToOptions()
@@ -48,7 +49,7 @@ func NewCmdIndex() *cobra.Command {
 			defer func() { err = errors.Join(err, o.Close()) }()
 			o.pywb = viper.GetBool("pywb")
 			if o.format == badgerFormat && flag.Explicit(cmd, flag.IndexFile) {
-				return errors.New("index-file requires index-format cdxj or cdxpb")
+				return errors.New("index-file requires a file output format")
 			}
 			if o.format != badgerFormat {
 				for _, name := range []string{flag.IndexDir, "badger-database"} {
@@ -70,7 +71,7 @@ func NewCmdIndex() *cobra.Command {
 		},
 	}
 	flags.AddFlags(cmd)
-	cmd.Flags().Bool("pywb", false, "resolve revisit payload locations for offline pywb CDXJ replay")
+	cmd.Flags().Bool("pywb", false, "resolve revisit payload locations for offline pywb replay (CDXJ or CDX14)")
 	cmd.AddCommand(reset.NewCmdReset())
 	cmd.AddCommand(newCmdHydrate())
 	addMaintenanceCommands(cmd)
@@ -84,6 +85,8 @@ type IndexOptions struct {
 	TextDir                string
 	format, output, tmpDir string
 	WaczIndex              string
+	LongURLKeys            string
+	Strict                 bool
 	WarnValidation         bool
 	WaczConfig             string
 	sort                   bool
@@ -120,6 +123,11 @@ func (o *IndexOptions) Complete(cmd *cobra.Command, args []string) error {
 	}
 	for _, name := range []string{"id", "record-type", "mime-type", "response-code", "offset", "nth", "limit", flag.StrictValidation, flag.LenientValidation, flag.LaxHostParsing, "force", "post-append"} {
 		if flag.Explicit(cmd, name) {
+			for _, path := range o.Paths {
+				if cdx.IsIndexFile(path) {
+					return fmt.Errorf("--%s requires WARC or WACZ input", name)
+				}
+			}
 			o.WaczIndex = waczRawIndex
 			break
 		}
@@ -138,14 +146,19 @@ func (o *IndexOptions) Validate() error {
 	if err := o.validateWaczIndex(); err != nil {
 		return err
 	}
+	switch o.LongURLKeys {
+	case "", "preserve", "skip", "error":
+	default:
+		return errors.New("long-url-keys must be preserve, skip, or error")
+	}
 	if o.TextRebuild && !o.Fulltext {
 		return errors.New("fulltext-rebuild requires fulltext")
 	}
 	if o.Fulltext && o.format != badgerFormat {
 		return errors.New("fulltext requires index-format badger")
 	}
-	if o.pywb && o.format != "cdxj" {
-		return errors.New("pywb requires index-format cdxj")
+	if o.pywb && o.format != "cdxj" && o.format != "cdx14" {
+		return errors.New("pywb requires index-format cdxj or cdx14")
 	}
 	if len(o.Paths) == 0 && !o.Fulltext {
 		return errors.New("missing file or directory name")
@@ -174,6 +187,22 @@ func (o *IndexOptions) Close() error {
 }
 
 func (o *IndexOptions) Run(ctx context.Context) error {
+	var flatInputs int
+	for _, path := range o.Paths {
+		if cdx.IsIndexFile(path) {
+			flatInputs++
+		}
+	}
+	if flatInputs > 0 {
+		if o.pywb || o.Fulltext {
+			return errors.New("pywb resolution and fulltext require archive inputs")
+		}
+		if o.format == badgerFormat && flatInputs != len(o.Paths) {
+			return errors.New("import standalone indexes into a separate index-only catalogue")
+		}
+		o.database.IndexOnly = true
+		o.FileWalker.ExplicitFile = cdx.IsIndexFile
+	}
 	if o.Sink == nil {
 		if o.format != badgerFormat && o.output != "-" && o.output != "" {
 			if err := o.FileWalker.CheckOutputPaths(ctx, o.Paths, o.output); err != nil {
@@ -184,56 +213,28 @@ func (o *IndexOptions) Run(ctx context.Context) error {
 			return err
 		}
 	}
+	// Apply storage policy only to persistent ingestion. Pywb uses a scratch DB.
+	if _, persistent := o.Sink.(*cdxstore.DB); !persistent || o.pywb {
+		effective := *o
+		effective.LongURLKeys = "preserve"
+		o = &effective
+	}
 	if o.Fulltext {
 		db, ok := o.Sink.(*cdxstore.DB)
 		if !ok || db.IndexOnly() {
 			return errors.New("fulltext requires a native index database")
 		}
 	}
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	var mu sync.Mutex
-	var failures error
-	fail := func(e error) {
-		mu.Lock()
-		failures = errors.Join(failures, e)
-		mu.Unlock()
-		if !o.ContinueOnError {
-			cancel()
-		}
-	}
 	o.FileWalker.ArchiveHandler = o.handleWACZ
-	pool := workerpool.New(ctx, o.Concurrency)
-	o.FileWalker.WaitForReaders = pool.Wait
-	for _, path := range o.Paths {
-		e := o.FileWalker.Walk(ctx, path, func(fs afero.Fs, path string, e error) error {
-			if e != nil {
-				if o.ContinueOnError && ctx.Err() == nil {
-					fail(fmt.Errorf("%s: %w", path, e))
-					return nil
-				}
-				return e
-			}
-			return pool.Submit(func() {
-				e := o.indexInput(ctx, fs, path)
-				if e != nil && !errors.Is(e, hooks.ErrSkipFile) {
-					fail(fmt.Errorf("%s: %w", path, e))
-				}
-			})
-		})
-		if e != nil {
-			fail(e)
-			if !o.ContinueOnError {
-				break
-			}
+	err := o.FileWalker.ProcessInputs(ctx, o.Paths, o.Concurrency, o.ContinueOnError, func(ctx context.Context, fs afero.Fs, path string) error {
+		err := o.indexInput(ctx, fs, path)
+		if errors.Is(err, hooks.ErrSkipFile) && !diskspace.Exhausted(err) {
+			return nil
 		}
-	}
-	pool.CloseWait()
-	if failures != nil {
-		return failures
-	}
-	if e := ctx.Err(); e != nil {
-		return e
+		return err
+	})
+	if err != nil {
+		return err
 	}
 	if o.pywb {
 		return o.exportPywb(ctx, o.Sink.(*cdxstore.DB))
@@ -261,17 +262,17 @@ func (o *IndexOptions) Run(ctx context.Context) error {
 func (o *IndexOptions) openSink(ctx context.Context) error {
 	var err error
 	switch o.format {
-	case "cdxj":
+	case "cdxj", "cdx14":
 		if o.pywb {
 			o.pywbDir, err = os.MkdirTemp(o.tmpDir, "warc-pywb-*")
 			if err != nil {
 				return err
 			}
-			o.Sink, err = cdxstore.Open(ctx, cdxstore.Options{Format: badgerFormat, Dir: o.pywbDir, Scratch: true})
+			o.Sink, err = cdxstore.Open(ctx, cdxstore.Options{Format: badgerFormat, Dir: o.pywbDir, TempDir: o.pywbDir, Scratch: true})
 			break
 		}
 		fallthrough
-	case "cdxpb":
+	case "cdxpb", "cdx11":
 		o.Sink, err = cdx.NewOutput(o.stdout, o.output, o.format, o.tmpDir, o.sort)
 	case badgerFormat:
 		o.Sink, err = cdxstore.Open(ctx, o.database)
@@ -291,6 +292,9 @@ type stagedFile struct {
 }
 
 func (o *IndexOptions) indexInput(ctx context.Context, fs afero.Fs, path string) (err error) {
+	if cdx.IsIndexFile(path) {
+		return o.importIndex(ctx, fs, path)
+	}
 	var stage *stagedFile
 	if db, ok := o.Sink.(*cdxstore.DB); ok {
 		stage = &stagedFile{db: db}
@@ -307,6 +311,29 @@ func (o *IndexOptions) indexInput(ctx context.Context, fs afero.Fs, path string)
 		return stage.db.FinishFileVersion(stage.ctx, stage.source, stage.version, stage.container)
 	}
 	return err
+}
+
+func (o *IndexOptions) importIndex(ctx context.Context, fs afero.Fs, path string) error {
+	readInput := func(consume func(io.Reader) error) error {
+		_, err := filewalker.PrePostHookContext(ctx, fs, path, o.OpenInputFileHook, o.CloseInputFileHook, func(fs afero.Fs, p string) (result stat.Result, err error) {
+			result = stat.NewResult(p)
+			f, err := fs.Open(p)
+			if err != nil {
+				return result, err
+			}
+			defer func() { err = errors.Join(err, f.Close()) }()
+			return result, cdx.ReadIndex(p, f, consume)
+		})
+		return err
+	}
+	if db, ok := o.Sink.(*cdxstore.DB); ok {
+		report := longKeyReport{source: path, position: "line", policy: o.LongURLKeys}
+		defer report.summary()
+		return db.ImportIndex(ctx, readInput, report.check)
+	}
+	return readInput(func(r io.Reader) error {
+		return cdx.WalkIndex(ctx, r, func(c *cdx.Capture) error { return o.Sink.WriteCapture(ctx, c) })
+	})
 }
 
 func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string, stage *stagedFile) (result stat.Result, err error) {
@@ -356,7 +383,7 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		positional = &inflatedMember{ctx: ctx, source: file, cache: cache}
 		input = io.NewSectionReader(positional, 0, info.Size())
 	}
-	reader, err := gowarc.NewWarcFileReaderFromStream(input, o.Offset, o.WarcRecordOptions...)
+	reader, err := warc.NewReader(input, o.Offset, o.Force, false, o.WarcRecordOptions...)
 	if err != nil {
 		if input == file {
 			err = errors.Join(err, file.Close())
@@ -370,11 +397,15 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		}
 	}()
 
+	report := longKeyReport{source: source, position: "offset", policy: o.LongURLKeys}
+	defer report.summary()
 	var pending *cdx.Capture
 	pendingAccept := false
 	pendingMethod, pendingQuery := "", ""
-	var accepted, written int
-	done := func() bool { return (o.Nth > 0 && written > 0) || (o.Limit > 0 && written >= o.Limit) }
+	var accepted int
+	done := func() bool {
+		return (o.Nth > 0 && accepted >= o.Nth) || (o.Nth <= 0 && o.Limit > 0 && accepted >= o.Limit)
+	}
 	emit := func(c *cdx.Capture, accept bool) error {
 		if c == nil {
 			return nil
@@ -388,58 +419,46 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		if !selected && !keepDonor {
 			return nil
 		}
-		if o.pywb && selected {
-			// Mark rows for export in the scratch catalogue. Unselected
-			// response and revisit records still participate in donor lookup.
-			c.ExtraJson = []byte("{}")
+		if o.pywb {
+			// An extension object marks rows selected for export in the scratch catalogue.
+			if !selected {
+				c.ExtraJson = nil
+			} else if len(c.ExtraJson) == 0 {
+				c.ExtraJson = []byte("{}")
+			}
 		}
-		if err := o.Sink.WriteCapture(ctx, c); err != nil {
+		if skip, err := report.check(c.GetSsu(), c.GetOffset()); skip || err != nil {
 			return err
 		}
-		if selected {
-			written++
+		if err := o.Sink.WriteCapture(ctx, c); err != nil {
+			return fmt.Errorf("offset %d: %w", c.GetOffset(), err)
 		}
 		return nil
 	}
-	lastOffset := int64(-1)
-	coverage := warc.Coverage(o.Offset)
-	for o.pywb || !done() {
-		rec, e := reader.Next()
-		if errors.Is(e, io.EOF) {
-			if !o.Force {
-				if err := coverage.Finish(positional, info.Size()); err != nil {
-					return result, err
-				}
-			}
-			break
+	var gap bool
+	warn := warc.LogRecovery(path)
+	records := warc.Records(ctx, reader, func(finding error) {
+		if _, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
+			gap = true
 		}
-		if ctx.Err() != nil {
-			_ = rec.Close()
-			return result, ctx.Err()
-		}
+		warn(finding)
+	})
+	for rec, e := range records {
 		if e != nil {
-			_ = rec.Close()
-			if o.Force && lastOffset != rec.Offset {
-				lastOffset = rec.Offset
-				slog.Warn("Skipping malformed record", "path", path, "offset", rec.Offset, "error", e)
-				continue
-			}
 			return result, warc.ErrorFrom(rec, e)
 		}
-		if !o.Force {
-			if err := coverage.Add(positional, rec); err != nil {
-				return result, errors.Join(err, rec.Close())
-			}
-		}
 		if o.WarnValidation && len(rec.Validation) > 0 {
-			slog.Warn("Indexing record with validation findings", "path", path, "offset", rec.Offset, "error", errors.Join(rec.Validation...))
+			warc.ReportValidation(rec, func(finding error) {
+				slog.Warn("Indexing record with validation findings", "path", path, "offset", rec.Offset, "error", finding)
+			})
 		}
 		result.IncrRecords()
 		c, accept, method, query, e := o.captureRecord(positional, rec, source, filename)
 		if e != nil {
-			return result, e
+			return result, warc.ErrorFrom(rec, e)
 		}
-		paired := o.PostAppend && pair(pending, c, pendingMethod, pendingQuery, method, query)
+		paired := c != nil && o.PostAppend && !gap && pair(pending, c, pendingMethod, pendingQuery, method, query)
+		gap = false
 
 		if e = emit(pending, pendingAccept); e != nil {
 			return result, e
@@ -447,6 +466,9 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		pending = nil
 		if !o.pywb && done() {
 			break
+		}
+		if c == nil {
+			continue
 		}
 		pending = c
 		pendingAccept = accept
@@ -456,6 +478,9 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 				return result, e
 			}
 			pending = nil
+		}
+		if !o.pywb && done() {
+			break
 		}
 	}
 	if e := emit(pending, pendingAccept); e != nil {
@@ -515,7 +540,22 @@ func checkArchiveVersion(file afero.File, version filewalker.FileVersion, source
 }
 
 func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source, filename string) (c *cdx.Capture, accept bool, method, query string, err error) {
-	defer func() { err = errors.Join(err, rec.Close()) }()
+	defer func() {
+		if !o.Strict && errors.Is(err, cdx.ErrMetadata) {
+			slog.Warn("Skipping unindexable record", "path", source, "offset", rec.Offset, "error", err)
+			c, err = nil, nil
+		}
+		err = errors.Join(err, rec.Close())
+	}()
+	if strings.TrimSpace(rec.WarcRecord.WarcHeader().Get(gowarc.WarcTargetURI)) == "" {
+		// Records such as warcinfo can legitimately lack a target. They
+		// have no URL key, but their absence is not a validation error.
+		switch rec.WarcRecord.Type() {
+		case gowarc.Request, gowarc.Response, gowarc.Resource, gowarc.Revisit:
+			err = fmt.Errorf("%w: missing WARC-Target-URI", cdx.ErrMetadata)
+		}
+		return
+	}
 	accept = true
 	if o.DefaultRecords && (rec.WarcRecord.Type() == gowarc.Resource || rec.WarcRecord.Type() == gowarc.Metadata) && rec.WarcRecord.WarcHeader().Get(gowarc.ContentType) == "application/warc-fields" {
 		accept = false
@@ -524,9 +564,38 @@ func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source
 	if err != nil {
 		return
 	}
+	if warc.RawFallback(rec.Validation) || warc.UnparsedHTTP(rec.WarcRecord) {
+		c, err = cdx.CaptureFromWARCHeaders(rec, source, filename)
+		if err == nil {
+			// The encapsulation type and declared digest do not describe
+			// a verified HTTP payload. Never hash the entire message as one.
+			c.Mct, c.Dig = "", ""
+			if o.Filter != nil {
+				accept = accept && o.Filter.AcceptCapture(rec.WarcRecord, "", 0)
+			}
+		}
+		return
+	}
 	c, err = cdx.NewCapture(rec, source, filename)
 	if err != nil {
 		return
+	}
+	if c.GetHsc() >= 300 && c.GetHsc() < 400 && (cdx.IsLegacy(o.format) || o.format == badgerFormat) {
+		var location string
+		if response, ok := rec.WarcRecord.Block().(gowarc.HttpResponseBlock); ok {
+			if headers := response.HttpHeader(); headers != nil {
+				location = headers.Get("Location")
+			}
+		} else if rec.WarcRecord.Type() == gowarc.Revisit {
+			_, header := cdx.RevisitResponse(rec.WarcRecord)
+			location = header.Get("Location")
+		}
+		if location != "" {
+			c.ExtraJson, err = json.Marshal(map[string]string{"redirect": location})
+			if err != nil {
+				return
+			}
+		}
 	}
 	if o.Filter != nil {
 		accept = accept && o.Filter.AcceptCapture(rec.WarcRecord, c.GetMct(), int(c.GetHsc()))
@@ -574,6 +643,9 @@ func (m *inflatedMember) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func storedLength(file io.ReaderAt, rec gowarc.Record) (int64, error) {
+	if _, _, ok := rec.PhysicalRange(); !ok {
+		return 0, errors.New("index requires a physical record position")
+	}
 	var magic [2]byte
 	if _, e := file.ReadAt(magic[:], rec.Offset); e != nil {
 		return 0, e
@@ -605,12 +677,12 @@ func pair(previous, current *cdx.Capture, previousMethod, previousQuery, method,
 	if previous == nil || previous.GetUri() != current.GetUri() || current.GetRct() != previous.GetRid() {
 		return false
 	}
-	if previous.GetSrt() == "request" && canPairWithRequest(current) {
+	if previousMethod != "" && previous.GetSrt() == "request" && canPairWithRequest(current) {
 		cdx.Augment(current, previousMethod, previousQuery)
 		previous.Ssu = current.GetSsu()
 		return true
 	}
-	if current.GetSrt() == "request" && canPairWithRequest(previous) {
+	if method != "" && current.GetSrt() == "request" && canPairWithRequest(previous) {
 		cdx.Augment(previous, method, query)
 		current.Ssu = previous.GetSsu()
 		return true

@@ -4,7 +4,9 @@
 package flag
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/bytesize"
+	"fmt"
+
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -21,7 +23,14 @@ func (u UtilFlags) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().String(MinDiskFree, "1GB", MinDiskFreeHelp)
 }
 
-func (u UtilFlags) MinFreeDisk() int64 {
-	minFreeDisk := viper.GetString(MinDiskFree)
-	return bytesize.Parse(minFreeDisk)
+func SizeValue(name string) (bytesize.Size, error) {
+	size, err := bytesize.Parse(viper.GetString(name))
+	if err != nil {
+		return 0, fmt.Errorf("--%s: %w", name, err)
+	}
+	return size, nil
+}
+
+func (u UtilFlags) MinFreeDisk() (bytesize.Size, error) {
+	return SizeValue(MinDiskFree)
 }

@@ -5,24 +5,35 @@ package hooks
 
 import (
 	"errors"
-	"runtime"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testhook"
 )
 
-const (
-	windowsOs = "windows"
-)
-
-var testHook = "./testdata/test_hook.sh"
+func TestMain(m *testing.M) {
+	testhook.Main(m, func(string) error {
+		switch os.Getenv(EnvCommand) {
+		case "test general error":
+			return errors.New("exit status error")
+		case "test skip file":
+			os.Exit(10)
+		}
+		for _, key := range []string{EnvCommand, EnvFileName, EnvErrorCount, EnvError, EnvWarcInfoId, EnvFileSize, EnvHash, EnvSrcFileName, EnvHookType} {
+			if v, ok := os.LookupEnv(key); ok {
+				fmt.Printf("%s=%s\n", key, v)
+			}
+		}
+		return nil
+	})
+}
 
 func TestOpenInputFileHook(t *testing.T) {
-	if runtime.GOOS == windowsOs {
-		t.Skip("TODO (https://github.com/nationallibraryofnorway/warchaeology/issues/89): This test fails on windows")
-	}
+	testHook := testhook.Executable(t, "environment")
 	tests := []struct {
 		name     string
 		command  string
@@ -32,7 +43,7 @@ func TestOpenInputFileHook(t *testing.T) {
 		wantErr  string
 	}{
 		{"ok", "test", testHook, "test.warc.gz", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenInputFile"}, ""},
-		{"unknown hook", "test", "test_hook.sh", "test.warc.gz", nil, "executable file 'test_hook.sh' not found in $PATH for OpenInputFileHook"},
+		{"unknown hook", "test", "missing-warchaeology-test-hook", "test.warc.gz", nil, "executable file 'missing-warchaeology-test-hook' not found in $PATH for OpenInputFileHook"},
 		{"exit status error", "test general error", testHook, "test.warc.gz", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenInputFile"}, "exit status error"},
 		{"exit status skip", "test skip file", testHook, "test.warc.gz", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenInputFile"}, ErrSkipFile.Error()},
 	}
@@ -71,9 +82,7 @@ func TestOpenInputFileHook(t *testing.T) {
 }
 
 func TestCloseInputFileHook(t *testing.T) {
-	if runtime.GOOS == windowsOs {
-		t.Skip("TODO (https://github.com/nationallibraryofnorway/warchaeology/issues/89): This test fails on windows")
-	}
+	testHook := testhook.Executable(t, "environment")
 	tests := []struct {
 		name       string
 		command    string
@@ -88,7 +97,7 @@ func TestCloseInputFileHook(t *testing.T) {
 		{"no error", "test", testHook, "test.warc.gz", 0, nil, "abcd", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HASH=abcd", "WARC_HOOK_TYPE=CloseInputFile"}, ""},
 		{"error", "test", testHook, "test.warc.gz", 2, nil, "", []string{"WARC_COMMAND=test", "WARC_ERROR_COUNT=2", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=CloseInputFile"}, ""},
 		{"resultErr", "test", testHook, "test.warc.gz", 2, errors.New("err"), "", []string{"WARC_COMMAND=test", "WARC_ERROR=err", "WARC_ERROR_COUNT=2", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=CloseInputFile"}, ""},
-		{"unknown hook", "test", "test_hook.sh", "test.warc.gz", 0, nil, "", nil, "executable file 'test_hook.sh' not found in $PATH for CloseInputFileHook"},
+		{"unknown hook", "test", "missing-warchaeology-test-hook", "test.warc.gz", 0, nil, "", nil, "executable file 'missing-warchaeology-test-hook' not found in $PATH for CloseInputFileHook"},
 		{"exit status error", "test general error", testHook, "test.warc.gz", 0, nil, "", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenInputFile"}, "exit status error"},
 	}
 	for _, tt := range tests {
@@ -132,9 +141,7 @@ func TestCloseInputFileHook(t *testing.T) {
 }
 
 func TestOpenOutputFileHook(t *testing.T) {
-	if runtime.GOOS == windowsOs {
-		t.Skip("TODO (https://github.com/nationallibraryofnorway/warchaeology/issues/89): This test fails on windows")
-	}
+	testHook := testhook.Executable(t, "environment")
 	tests := []struct {
 		name        string
 		command     string
@@ -146,7 +153,7 @@ func TestOpenOutputFileHook(t *testing.T) {
 	}{
 		{"no srcFile", "test", testHook, "test.warc.gz", "", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenOutputFile"}, ""},
 		{"srcFile", "test", testHook, "test.warc.gz", "TestSource", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenOutputFile", "WARC_SRC_FILE_NAME=TestSource"}, ""},
-		{"unknown hook", "test", "test_hook.sh", "test.warc.gz", "", nil, "executable file 'test_hook.sh' not found in $PATH for OpenOutputFileHook"},
+		{"unknown hook", "test", "missing-warchaeology-test-hook", "test.warc.gz", "", nil, "executable file 'missing-warchaeology-test-hook' not found in $PATH for OpenOutputFileHook"},
 		{"exit status error", "test general error", testHook, "test.warc.gz", "", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenInputFile"}, "exit status error"},
 	}
 	for _, tt := range tests {
@@ -185,9 +192,7 @@ func TestOpenOutputFileHook(t *testing.T) {
 }
 
 func TestCloseOutputFileHook(t *testing.T) {
-	if runtime.GOOS == windowsOs {
-		t.Skip("TODO (https://github.com/nationallibraryofnorway/warchaeology/issues/89): This test fails on windows")
-	}
+	testHook := testhook.Executable(t, "environment")
 	tests := []struct {
 		name        string
 		command     string
@@ -219,8 +224,8 @@ func TestCloseOutputFileHook(t *testing.T) {
 			1234, "TestId", "TestSource",
 			[]string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=CloseOutputFile", "WARC_INFO_ID=TestId", "WARC_SIZE=1234", "WARC_SRC_FILE_NAME=TestSource"},
 			""},
-		{"unknown hook", "test", "test_hook.sh", "test.warc.gz",
-			0, "", "", nil, "executable file 'test_hook.sh' not found in $PATH for CloseOutputFileHook"},
+		{"unknown hook", "test", "missing-warchaeology-test-hook", "test.warc.gz",
+			0, "", "", nil, "executable file 'missing-warchaeology-test-hook' not found in $PATH for CloseOutputFileHook"},
 		{"exit status error", "test general error", testHook, "test.warc.gz",
 			0, "", "", []string{"WARC_COMMAND=test", "WARC_FILE_NAME=test.warc.gz", "WARC_HOOK_TYPE=OpenInputFile"}, "exit status error"},
 	}
@@ -260,15 +265,15 @@ func TestCloseOutputFileHook(t *testing.T) {
 }
 
 func Test_checkExists(t *testing.T) {
+	testHook := testhook.Executable(t, "environment")
 	tests := []struct {
 		name          string
 		command       string
 		wantExistence bool
 	}{
-		{"test_hook.sh", "test_hook.sh", false},
+		{"missing-warchaeology-test-hook", "missing-warchaeology-test-hook", false},
 		{testHook, testHook, true},
-		{"ls", "ls", true},
-		{"foo", "foo", false},
+		{"empty hook", "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

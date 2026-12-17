@@ -20,7 +20,7 @@ warc validate FILE/DIR ... [flags]
                                              WARC_ERROR_COUNT contains the number of errors found if the file was validated and the validation failed
   -c, --concurrency int                  number of input files to process in parallel (default 21)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
-  -f, --force[=true|false]               continue iterating even when record read errors occur
+  -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
       --ftp-pool-size int32              size of the FTP connection pool (default 1)
   -h, --help[=true|false]                help for validate
       --id strings                       only process records with these record IDs; repeat the flag or use a comma-separated list
@@ -54,6 +54,7 @@ warc validate FILE/DIR ... [flags]
                                              200-300    - records with response codes between 200 (inclusive) and 300 (exclusive)
                                              500-    - response codes from 500 and above
                                              -400    - all response codes below 400
+      --sequential-gzip[=true|false]     read gzip members as one decompressed WARC stream (uncompressed positions, incompatible with nonzero --offset). --limit and --nth can skip gzip trailer checks
       --source-file-list string          path to a file listing input paths, one per line
       --strict[=true|false]              fail on the first validation error
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz])
@@ -73,4 +74,3 @@ warc validate FILE/DIR ... [flags]
 ### SEE ALSO
 
 * [warc](warc.md)     - A tool for handling warc files
-

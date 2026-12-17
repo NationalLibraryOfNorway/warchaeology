@@ -4,51 +4,79 @@
 package conversion
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/workerpool"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/workerpool"
 	"github.com/spf13/afero"
 )
 
 type RunOptions struct {
+	ReadProfile string
 	Walker      *filewalker.FileWalker
 	Index       *index.FileIndex
 	Writer      *warcwriterconfig.WarcWriterConfig
 	Open        hooks.OpenInputFileHook
 	Close       hooks.CloseInputFileHook
 	Concurrency int
-	MinimumFree int64
+	MinimumFree bytesize.Size
 	Continue    bool
 	Repair      bool
+	outputErr   error
 }
 
 func (o RunOptions) Run(paths []string, handle FileHandler) error {
+	if o.Index != nil && (!o.Writer.OneToOneWriter || strings.Contains(o.Writer.SubDirPattern, "{")) {
+		// Check before workers can create output and mask a missing prior run.
+		o.outputErr = checkArchiveOutput(o.Writer.OutDir)
+		if !o.Writer.OneToOneWriter && o.outputErr != nil {
+			processed, err := o.Index.HasProcessedRecords()
+			if err != nil {
+				return err
+			}
+			if processed {
+				return fmt.Errorf("cannot resume conversion: %w", o.outputErr)
+			}
+		}
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
+	finishOutput, err := o.Writer.PrepareOutput(ctx, o.Walker)
+	if err != nil {
+		return err
+	}
 	pool := workerpool.New(ctx, o.Concurrency)
 	o.Walker.WaitForReaders = pool.Wait
-	pending := make(map[string]stat.Result)
+	pending := make(map[string]completedInput)
 	var mu sync.Mutex
 	var processingErr, walkErr error
+	var dropped, salvaged, skippedBytes, failedFiles int64
 	stats := stat.NewStats()
 	walkErr = o.Walker.WalkInputs(ctx, paths, o.Continue, func(fs afero.Fs, path string) error {
 		return pool.Submit(func() {
-			key, result, err := o.process(ctx, fs, path, handle)
-			if errors.Is(err, filewalker.ErrSkipFile) {
+			completed, err := o.process(ctx, fs, path, handle)
+			result := completed.result
+			if errors.Is(err, filewalker.ErrSkipFile) && !diskspace.Exhausted(err) {
 				return
 			}
 			mu.Lock()
@@ -59,95 +87,236 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 				}
 				result.AddError(err)
 			}
+			if err != nil || !o.publishable(result) {
+				failedFiles++
+			}
 			for _, issue := range result.Errors() {
+				if finding, ok := issue.(*recoveryFinding); ok {
+					skippedBytes += finding.skipped
+					switch finding.action {
+					case Drop:
+						dropped++
+					case Salvage:
+						salvaged++
+					}
+				}
 				slog.Error("Conversion error", "path", path, "error", issue)
-				if processingErr == nil {
+				if processingErr == nil || diskspace.Exhausted(issue) {
 					processingErr = fmt.Errorf("%s: %w", path, issue)
 				}
 			}
-			if err != nil && (!o.Continue || errors.Is(err, errDisk)) {
+			if err != nil && (!o.Continue || diskspace.Exhausted(err) || errors.Is(err, errDisk)) {
 				cancel()
 			}
 			stats.Merge(result)
-			slog.Info("Converted file", "path", path, "records", result.Records(), "errors", result.ErrorCount())
-			if key != "" {
-				pending[key] = result
+			message := "Converted file"
+			if err != nil {
+				message = "File conversion failed"
+			} else if completed.cached {
+				message = "Skipped already converted file"
+			}
+			slog.Info(message, "path", path, "records", result.Records(), "errors", result.ErrorCount())
+			if completed.key != "" {
+				pending[completed.key] = completed
 			}
 		})
 	})
+	if diskspace.Exhausted(walkErr) {
+		cancel()
+	}
 	pool.CloseWait()
-	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors)
+	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors, "dropped", dropped, "salvaged", salvaged, "skippedBytes", skippedBytes, "failedFiles", failedFiles)
 	if stats.Errors > 0 && processingErr == nil {
 		processingErr = fmt.Errorf("conversion completed with %d errors", stats.Errors)
 	}
-	if err := errors.Join(walkErr, processingErr, ctx.Err(), o.Writer.Publish()); err != nil {
-		return err
+	// Repair can publish corrected records while reporting input validation findings.
+	// A failed input can leave partial records in any shared writer.
+	canPublish := walkErr == nil && ctx.Err() == nil && failedFiles == 0 &&
+		!diskspace.Exhausted(processingErr)
+	if err := errors.Join(walkErr, ctx.Err(), finishOutput(canPublish)); err != nil || !canPublish {
+		return errors.Join(err, processingErr)
 	}
-	for key, result := range pending {
-		if err := o.Index.SaveFileStats(key, result); err != nil {
-			return err
+	if dropped+salvaged+skippedBytes > 0 {
+		return processingErr
+	}
+	for key, input := range pending {
+		if err := o.Index.SaveVersionedFileStats(key, input.result, input.version); err != nil {
+			return errors.Join(processingErr, err)
 		}
 	}
 	if len(pending) > 0 {
-		return o.Index.Sync()
+		return errors.Join(processingErr, o.Index.Sync())
 	}
-	return nil
+	return processingErr
 }
 
 var errDisk = errors.New("output disk space check failed")
 
-func (o RunOptions) process(ctx context.Context, fs afero.Fs, path string, handle FileHandler) (string, stat.Result, error) {
+type checkpointVersion struct {
+	ReadProfile string
+	Source      []byte
+	Output      string
+	FirstDate   *time.Time
+}
+
+type completedInput struct {
+	result  stat.Result
+	key     string
+	version []byte
+	cached  bool
+}
+
+func checkArchiveOutput(dir string) error {
+	found := false
+	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() && (strings.HasSuffix(path, ".warc") || strings.HasSuffix(path, ".warc.gz")) {
+			found = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("output directory %q has no WARC files from the checkpointed run, use --new-index to start over", dir)
+	}
+	return nil
+}
+
+func (o RunOptions) reuseCheckpoint(path string, records int64, previous checkpointVersion, currentSource []byte) (bool, error) {
+	if previous.ReadProfile != o.ReadProfile {
+		return false, fmt.Errorf("conversion checkpoint has incompatible read settings for %s, use a fresh index and output directory", path)
+	}
+	output := o.Writer.OutDir
+	if previous.Output != "" && previous.Output != output {
+		return false, fmt.Errorf("conversion checkpoint belongs to output directory %q, use a fresh index for %q", previous.Output, output)
+	}
+	if o.Writer.OneToOneWriter && (previous.FirstDate != nil || !strings.Contains(o.Writer.SubDirPattern, "{")) && records > 0 {
+		var date time.Time
+		if previous.FirstDate != nil {
+			date = *previous.FirstDate
+		}
+		output = o.Writer.OneToOneOutputPath(path, date)
+		info, err := os.Lstat(output)
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 {
+			return false, fmt.Errorf("invalid checkpoint output %q", output)
+		}
+	} else if records > 0 && o.outputErr != nil {
+		return false, fmt.Errorf("cannot resume conversion for %s: %w", path, o.outputErr)
+	}
+	if previous.Source != nil && !bytes.Equal(previous.Source, currentSource) {
+		return false, fmt.Errorf("conversion input %q changed since its checkpoint, use a fresh index and output directory", path)
+	}
+	return true, nil
+}
+
+func (o RunOptions) process(ctx context.Context, fs afero.Fs, path string, handle FileHandler) (completedInput, error) {
 	var key string
+	var sourceVersion []byte
 	if o.Index != nil {
 		var err error
 		key, err = filewalker.CheckpointKey(fs, path)
 		if err != nil {
-			return "", nil, err
+			return completedInput{}, err
 		}
-		cached, err := o.Index.GetFileStats(key)
-		if cached != nil || err != nil {
-			return "", cached, err
+		sourceVersion = filewalker.SourceVersion(fs, path)
+		cached, stored, err := o.Index.GetFileStatsWithVersion(key)
+		if err != nil {
+			return completedInput{}, err
+		}
+		if cached != nil {
+			var previous checkpointVersion
+			if stored != nil {
+				if err := json.Unmarshal(stored, &previous); err != nil {
+					return completedInput{}, fmt.Errorf("read conversion checkpoint: %w", err)
+				}
+			}
+			reuse, err := o.reuseCheckpoint(path, cached.Records(), previous, sourceVersion)
+			if err != nil {
+				return completedInput{}, err
+			}
+			if reuse {
+				return completedInput{result: cached, cached: true}, nil
+			}
 		}
 	}
 	if o.MinimumFree > 0 {
 		free, err := diskspace.Free(o.Writer.OutDir)
 		if err != nil {
-			return "", nil, fmt.Errorf("%w at %s: %w", errDisk, o.Writer.OutDir, err)
+			return completedInput{}, fmt.Errorf("%w at %s: %w", errDisk, o.Writer.OutDir, err)
 		}
-		if free < o.MinimumFree {
-			return "", nil, fmt.Errorf("%w: %s has %d bytes free, requires %d", errDisk, o.Writer.OutDir, free, o.MinimumFree)
+		if free < int64(o.MinimumFree) {
+			return completedInput{}, fmt.Errorf("%w: %s has %d bytes free, requires %d", errDisk, o.Writer.OutDir, free, o.MinimumFree)
 		}
 	}
-	result, err := o.ConvertFile(ctx, fs, path, handle)
-	if key != "" && o.Writer.OneToOneWriter {
-		if err == nil && result != nil && (result.ErrorCount() == 0 || o.Repair) {
-			err = o.Index.SaveFileStats(key, result)
-			if err == nil {
-				err = o.Index.Sync()
-			}
-		}
-		return "", result, err
+	result, date, err := o.convertFile(ctx, fs, path, handle, sourceVersion)
+	completed := completedInput{result: result}
+	if key == "" || err != nil || result == nil || !o.publishable(result) || hasRecovery(result) {
+		return completed, err
 	}
-	return key, result, err
+	version, err := json.Marshal(checkpointVersion{ReadProfile: o.ReadProfile, Source: sourceVersion, Output: o.Writer.OutDir, FirstDate: date})
+	if err != nil {
+		return completed, err
+	}
+	if o.Writer.OneToOneWriter {
+		if err = o.Index.SaveVersionedFileStats(key, result, version); err == nil {
+			err = o.Index.Sync()
+		}
+		return completed, err
+	}
+	completed.key, completed.version = key, version
+	return completed, nil
 }
 
-type GetWriter func(string, time.Time) (*gowarc.WarcFileWriter, error)
+// WriteRecord counts a converted record after the writer acknowledges it.
+func WriteRecord(w warcwriterconfig.Writer, rec gowarc.WarcRecord, result stat.Result) error {
+	if _, err := w.Write(rec); err != nil {
+		return err
+	}
+	result.IncrRecords()
+	return nil
+}
+
+type GetWriter func(string, time.Time) (warcwriterconfig.Writer, error)
 type FileHandler func(context.Context, afero.Fs, string, GetWriter) (stat.Result, error)
 
 // ConvertFile scopes publication to one input, including its input hooks.
 func (o RunOptions) ConvertFile(ctx context.Context, fs afero.Fs, path string, handle FileHandler) (stat.Result, error) {
+	result, _, err := o.convertFile(ctx, fs, path, handle, nil)
+	return result, err
+}
+
+func (o RunOptions) convertFile(ctx context.Context, fs afero.Fs, path string, handle FileHandler, sourceVersion []byte) (stat.Result, *time.Time, error) {
 	var finish func(bool) error
-	get := func(name string, date time.Time) (*gowarc.WarcFileWriter, error) {
+	var firstDate *time.Time
+	get := func(name string, date time.Time) (warcwriterconfig.Writer, error) {
 		writer, done, err := o.Writer.WriterForInput(ctx, name, date)
 		finish = done
+		if done != nil {
+			firstDate = &date
+		}
 		return writer, err
 	}
 	result, err := filewalker.PrePostHookContext(ctx, fs, path, o.Open, o.Close, func(fs afero.Fs, path string) (stat.Result, error) {
-		return handle(ctx, fs, path, get)
+		result, err := handle(ctx, fs, path, get)
+		if err == nil && sourceVersion != nil && !bytes.Equal(sourceVersion, filewalker.SourceVersion(fs, path)) {
+			return result, fmt.Errorf("conversion input %q changed during processing", path)
+		}
+		return result, err
 	})
 	if finish != nil {
 		err = errors.Join(err, ctx.Err())
-		err = errors.Join(err, finish(err == nil && result != nil && (result.ErrorCount() == 0 || o.Repair)))
+		err = errors.Join(err, finish(err == nil && result != nil && o.publishable(result)))
 	}
-	return result, err
+	return result, firstDate, err
 }

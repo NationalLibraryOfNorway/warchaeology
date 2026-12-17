@@ -11,9 +11,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v3"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warc"
+	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
 )
 
 var fieldPattern = regexp.MustCompile(`([abBeghikmMNrsSTV])([+-]?)(\d*)`)
@@ -55,7 +55,11 @@ func NewJSONWriter(w io.Writer, format string) *JSONWriter {
 }
 
 func (recordWriter *JSONWriter) WriteRecord(record gowarc.Record, fileName string) error {
-	metadata := warc.Metadata{}
+	var metadata struct {
+		warc.Metadata
+		UncompressedSize   *int64 `json:"uncompressedSize,omitzero"`
+		UncompressedOffset *int64 `json:"uncompressedOffset,omitzero"`
+	}
 	warcRecord := record.WarcRecord
 	for _, field := range recordWriter.fields {
 		switch field {
@@ -91,11 +95,19 @@ func (recordWriter *JSONWriter) WriteRecord(record gowarc.Record, fileName strin
 		case 's':
 			metadata.StatusCode = warc.StatusCode(warcRecord)
 		case 'S':
-			metadata.Size = record.Size
+			if record.Space == gowarc.Uncompressed {
+				metadata.UncompressedSize = &record.Size
+			} else {
+				metadata.Size = record.Size
+			}
 		case 'T':
 			metadata.Type = warcRecord.Type().String()
 		case 'V':
-			metadata.Offset = record.Offset
+			if record.Space == gowarc.Uncompressed {
+				metadata.UncompressedOffset = &record.Offset
+			} else {
+				metadata.Offset = record.Offset
+			}
 		}
 	}
 

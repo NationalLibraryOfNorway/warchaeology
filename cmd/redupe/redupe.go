@@ -5,6 +5,7 @@
 package redupe
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -18,14 +19,26 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/publication"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+)
+
+const (
+	minimumSizeGainFlag = "min-size-gain"
+	intervalFlag        = "interval"
+	anchorFlag          = "anchor"
+	auditFlag           = "audit"
+	reportFlag          = "report"
+	indexDirFlag        = "index-dir"
+	verifyPayloadsFlag  = "verify-payloads"
+	manifestFlag        = "manifest"
 )
 
 type RedupeFlags struct {
@@ -43,48 +56,65 @@ func (f *RedupeFlags) AddFlags(cmd *cobra.Command) {
 	f.InputHookFlags.AddFlags(cmd)
 	f.OutputHookFlags.AddFlags(cmd)
 	f.WriterFlags.AddFlags(cmd)
-	f.ConcurrencyFlags.AddFlags(cmd)
-	cmd.Flags().String("interval", "year", "group records by UTC year, month or day")
-	cmd.Flags().Bool("audit", false, "plan without writing replacement WARCs")
-	cmd.Flags().Bool("verify-payloads", false, "verify payload digests during audit (always enabled for rewriting)")
-	cmd.Flags().String("report", "", "write the audit or transformation report as JSON")
-	cmd.Flags().String("index-dir", "", "local working directory; retained run state enables safe restart")
-	cmd.Flags().String("min-size-gain", "2KB", "minimum payload size saving required to emit a revisit")
+	cmd.Flags().Lookup(flag.OneToOne).Usage = "keep each input basename in each UTC period (one file per input per period)"
+	cmd.Flags().Lookup(flag.NameGenerator).Usage = "output naming strategy (default or identity, equivalent to --one-to-one)"
+	cmd.Flags().IntP(flag.Concurrency, "c", 1, flag.ConcurrencyHelp)
+	cmd.Flags().String(intervalFlag, "year", "ISO 8601 period (PnYnMnDTnHnMnS or PnW) or year, month, day")
+	cmd.Flags().String(anchorFlag, "", "UTC boundary (YYYY-MM-DD or YYYY-MM-DDThh:mm:ss, defaults to 1970-01-01)")
+	cmd.Flags().Bool(auditFlag, false, "plan without writing replacement WARCs")
+	cmd.Flags().Bool(verifyPayloadsFlag, false, "verify preview payloads or fully verify staged output")
+	cmd.Flags().Bool(manifestFlag, false, "write a source-to-output manifest for each published period")
+	cmd.Flags().String(reportFlag, "", "write the audit or transformation report as JSON")
+	cmd.Flags().String(indexDirFlag, "", "local working directory; retained run state enables safe restart")
+	cmd.Flags().String(minimumSizeGainFlag, "2KB", "minimum payload size saving required to emit a revisit")
 }
 
 type RedupeOptions struct {
-	collectionAudit                 bool
-	Interval                        string
+	Interval, Anchor                string
+	span                            interval
+	anchorDate                      time.Time
 	reportWriter                    io.Writer
 	Paths                           []string
-	Audit, VerifyPayloads           bool
+	Audit, VerifyPayloads, Manifest bool
 	ReportPath, IndexDir, OutputDir string
 	Concurrency                     int
-	MinimumSizeGain                 int64
+	MinimumSizeGain                 bytesize.Size
 	FileWalker                      *filewalker.FileWalker
 	OpenInputFileHook               hooks.OpenInputFileHook
 	CloseInputFileHook              hooks.CloseInputFileHook
 	WriterConfig                    *warcwriterconfig.WarcWriterConfig
-	configuration                   map[string]any
-	catalog                         *inventoryCatalog
-	scratch                         *badger.DB
+	previewWriter                   *warcwriterconfig.WarcWriterOptions
+	inventory                       *inventory.ReferenceIndex
 	findings                        *os.File
 	state                           *badger.DB
+	sources                         []sourceSnapshot
 	workDir                         string
 	temporaryIndex                  bool
 	report                          Report
 }
 
 func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
+	minimumGain, err := flag.SizeValue(minimumSizeGainFlag)
+	if err != nil {
+		return nil, err
+	}
+	writer, err := f.WriterFlags.WriterOptions()
+	if err != nil {
+		return nil, err
+	}
+
 	o := &RedupeOptions{
-		Interval:        viper.GetString("interval"),
-		Audit:           viper.GetBool("audit"),
-		VerifyPayloads:  viper.GetBool("verify-payloads"),
-		ReportPath:      viper.GetString("report"),
-		IndexDir:        viper.GetString("index-dir"),
+		Interval:        viper.GetString(intervalFlag),
+		Anchor:          viper.GetString(anchorFlag),
+		Audit:           viper.GetBool(auditFlag),
+		VerifyPayloads:  viper.GetBool(verifyPayloadsFlag),
+		ReportPath:      viper.GetString(reportFlag),
+		IndexDir:        viper.GetString(indexDirFlag),
 		OutputDir:       f.WriterFlags.OutputDir(),
 		Concurrency:     f.ConcurrencyFlags.Concurrency(),
-		MinimumSizeGain: bytesize.Parse(viper.GetString("min-size-gain")),
+		MinimumSizeGain: minimumGain,
+		previewWriter:   writer,
+		Manifest:        viper.GetBool(manifestFlag),
 	}
 	defer func() {
 		if err != nil {
@@ -94,11 +124,16 @@ func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
 	if err := o.validateInterval(); err != nil {
 		return nil, err
 	}
-	if f.WriterFlags.OneToOne() || f.WriterFlags.NameGenerator() == "identity" {
-		return nil, errors.New("redupe cannot map one input file to one output file")
+	if (writer.WarcFileNameGenerator != "default" && writer.WarcFileNameGenerator != "identity") || writer.SubDirPattern != "" {
+		return nil, errors.New("redupe uses UTC period directories with default or identity filenames")
 	}
-	if f.WriterFlags.NameGenerator() != "default" || f.WriterFlags.SubdirPattern() != "" {
-		return nil, errors.New("redupe uses period directories and the default filename generator")
+	if writer.OneToOneWriter || writer.WarcFileNameGenerator == "identity" {
+		if strings.ContainsAny(writer.FilePrefix, `/\`) {
+			return nil, errors.New("identity filename prefix cannot contain path separators")
+		}
+		writer.OneToOneWriter = true
+		writer.ConcurrentWriters = 1
+		writer.MaxFileSize = 0
 	}
 	o.Paths, err = flag.ReadSrcFileList(f.FileWalkerFlags.SrcFileListFlags.SrcFileList())
 	if err != nil {
@@ -120,23 +155,10 @@ func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
 		if err = os.MkdirAll(o.OutputDir, 0755); err != nil {
 			return nil, err
 		}
-		o.WriterConfig, err = f.WriterFlags.ToWarcWriterConfig()
+		o.WriterConfig, err = writer.Build("redupe")
 		if err != nil {
 			return nil, err
 		}
-	}
-	o.configuration = map[string]any{
-		"policy":             "utc-period-preserve-all-v1",
-		"min_size_gain":      o.MinimumSizeGain,
-		"compress":           f.WriterFlags.Compress(),
-		"compression_level":  f.WriterFlags.CompressionLevel(),
-		"file_size":          f.WriterFlags.FileSize(),
-		"prefix":             f.WriterFlags.FilePrefix(),
-		"warc_version":       f.WriterFlags.WarcVersion(),
-		"concurrent_writers": f.WriterFlags.ConcurrentWriters(),
-		"flush":              f.WriterFlags.Flush(),
-		"open_output_hook":   f.OutputHookFlags.OpenOutputFileHook(),
-		"close_output_hook":  f.OutputHookFlags.CloseOutputFileHook(),
 	}
 	return o, nil
 }
@@ -145,10 +167,34 @@ func NewCmdRedupe() *cobra.Command {
 	f := NewRedupeFlags()
 	cmd := &cobra.Command{
 		Use:   "redupe SOURCE...",
-		Short: "Reorganize WARC records by year, month or day",
-		Long: `Group records by their WARC-Date, using UTC and --interval (year, month or day).
-Resolve revisits and deduplicate within each period so each collection can be
-replayed independently. Use --audit to check the source collection before rewriting.`,
+		Short: "Build deduplicated WARC collections by UTC time interval",
+		Long: `Build a new WARC collection for each UTC period (default: calendar year).
+Each record's WARC-Date determines its period. Directories use the period
+start in UTC. Boundaries extend in both directions from --anchor.
+Use whole numbers, for example P1Y6M or PT1H30M. Each boundary applies
+calendar months first, clamping to the last day when needed, then adds
+days and clock time. Date-only anchors use midnight UTC.
+Weeks start on Thursday by default. Use --anchor 1970-01-05 for Mondays.
+
+Redupe resolves existing revisits against the supplied source WARCs. Within
+each period it stores the first eligible copy of a payload in full. Later
+captures with the same payload can refer to that copy when the space savings
+meet --min-size-gain. For example, if January's first capture refers to a body
+stored in December, redupe writes the body into January's collection. January
+can then be replayed independently. Include the source WARCs that hold those
+referenced payloads, even when they come from an earlier period.
+
+Use --one-to-one to retain each input basename within each period. A file
+spanning multiple periods produces one WARC in each affected directory.
+
+Files are processed in path order by default. With --concurrency greater
+than one, donor selection can vary. Redupe retries forward references after
+scanning the inputs. Unresolved revisits prevent publication of their periods.
+
+Use --audit for a reference and dependency preview. Add --verify-payloads for
+verified rewrite counts or full staged payload verification. Use --manifest
+to record source-to-output mappings.`,
+		Example:           "  warc redupe --recursive --interval month --output-dir monthly/ sources/\n  warc redupe --interval P3M --anchor 2020-02-01 --output-dir quarters/ sources/",
 		ValidArgsFunction: flag.SuffixCompletionFn,
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			o, err := f.ToRedupeOptions()
@@ -179,6 +225,23 @@ func (o *RedupeOptions) Complete(cmd *cobra.Command, args []string) error {
 }
 
 func (o *RedupeOptions) checkReportPaths(ctx context.Context) error {
+	if o.ReportPath != "" && o.IndexDir != "" {
+		root, err := resolvedPath(o.IndexDir)
+		if err != nil {
+			return err
+		}
+		dest, err := resolvedPath(o.ReportPath)
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(root, dest)
+		if err == nil {
+			first, _, _ := strings.Cut(rel, string(filepath.Separator))
+			if first == "run-state" || strings.HasPrefix(first, "inventory-") || rel == "findings.jsonl" {
+				return errors.New("report overlaps managed working files")
+			}
+		}
+	}
 	if o.OutputDir != "" {
 		root, err := resolvedPath(o.OutputDir)
 		if err != nil {
@@ -279,17 +342,13 @@ func (o *RedupeOptions) Validate() error {
 
 func (o *RedupeOptions) Close() error {
 	var err error
-	if o.catalog != nil {
-		err = errors.Join(err, o.catalog.Close())
-		o.catalog = nil
-	}
 	if o.findings != nil {
 		err = errors.Join(err, o.findings.Sync(), o.findings.Close())
 		o.findings = nil
 	}
-	if o.scratch != nil {
-		err = errors.Join(err, o.scratch.Close())
-		o.scratch = nil
+	if o.inventory != nil {
+		err = errors.Join(err, o.inventory.Close())
+		o.inventory = nil
 	}
 	if o.workDir != "" {
 		if e := os.RemoveAll(o.workDir); e != nil {
@@ -341,7 +400,7 @@ func (o *RedupeOptions) open(ctx context.Context) (err error) {
 		item, e := tx.Get([]byte("!format"))
 		if e == nil {
 			return item.Value(func(b []byte) error {
-				if string(b) != "redupe-ledger-v2" {
+				if string(b) != "redupe-ledger-v5" {
 					return errors.New("incompatible redupe ledger; use a new index directory")
 				}
 				return nil
@@ -356,7 +415,7 @@ func (o *RedupeOptions) open(ctx context.Context) (err error) {
 		if it.Valid() {
 			return errors.New("legacy redupe ledger; use a new index directory")
 		}
-		return tx.Set([]byte("!format"), []byte("redupe-ledger-v2"))
+		return tx.Set([]byte("!format"), []byte("redupe-ledger-v5"))
 	}); err != nil {
 		return err
 	}
@@ -365,35 +424,30 @@ func (o *RedupeOptions) open(ctx context.Context) (err error) {
 		return err
 	}
 	var stale string
-	if err = o.get("!inventory", &stale); err == nil {
+	if err := o.getState("!inventory", &stale); err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+		return err
+	}
+	if stale != "" {
 		if filepath.Clean(stale) != stale || filepath.Dir(stale) != parent || !strings.HasPrefix(filepath.Base(stale), "inventory-") {
 			return errors.New("invalid recorded inventory directory")
 		}
-		if err = os.RemoveAll(stale); err != nil {
+		if err := os.RemoveAll(stale); err != nil {
 			return err
 		}
-	} else if !errors.Is(err, badger.ErrKeyNotFound) {
-		return err
 	}
-	// Journal the unique path before creating anything a crash could orphan.
 	next := filepath.Join(parent, "inventory-"+rand.Text())
-	if _, err := os.Lstat(next); err == nil {
-		return os.ErrExist
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err := o.putState("!inventory", next); err != nil {
 		return err
 	}
-	if err = o.put("!inventory", next); err != nil {
-		return err
-	}
-	if err = os.Mkdir(next, 0700); err != nil {
+	if err := os.Mkdir(next, 0700); err != nil {
 		return errors.Join(err, o.clearInventory())
 	}
 	o.workDir = next
-	o.scratch, err = badger.Open(badger.DefaultOptions(filepath.Join(o.workDir, "scratch")).WithLogger(nil).WithSyncWrites(false))
+	o.inventory, err = inventory.OpenReferenceIndex(filepath.Join(o.workDir, "scratch"))
 	if err != nil {
 		return err
 	}
-	o.catalog = &inventoryCatalog{o: o}
+
 	auditPath := o.ReportPath + ".findings.jsonl"
 	if o.ReportPath == "" {
 		auditPath = filepath.Join(o.IndexDir, "findings.jsonl")
@@ -413,23 +467,45 @@ func (o *RedupeOptions) open(ctx context.Context) (err error) {
 }
 
 func (o *RedupeOptions) validateInterval() error {
-	if o.Interval == "" {
-		o.Interval = "year"
-	}
+	// Keep the original names in reports and restart fingerprints.
 	switch o.Interval {
-	case "year", "month", "day":
-		return nil
-	default:
-		return errors.New("interval must be year, month or day")
+	case "", "P1Y":
+		o.Interval = "year"
+	case "P1M":
+		o.Interval = "month"
+	case "P1D":
+		o.Interval = "day"
 	}
+	span, err := parseInterval(o.Interval)
+	if err != nil {
+		return err
+	}
+	const epoch = "1970-01-01"
+	if o.Anchor == "" && o.Interval != "year" && o.Interval != "month" && o.Interval != "day" {
+		o.Anchor = epoch
+	}
+	anchor, err := parseAnchor(cmp.Or(o.Anchor, epoch))
+	if err != nil {
+		return err
+	}
+	o.span, o.anchorDate = span, anchor
+	return nil
+}
+
+func (o *RedupeOptions) period(date time.Time) string {
+	start := o.span.start(date, o.anchorDate)
+	if start.Year() < 0 || start.Year() > 9999 {
+		return ""
+	}
+	return start.Format(o.span.layout(o.anchorDate))
 }
 
 func managedPeriod(name string) bool {
 	if strings.HasPrefix(name, ".redupe-") {
 		return true
 	}
-	for _, layout := range []string{"2006", "2006-01", "2006-01-02"} {
-		if _, err := time.Parse(layout, name); err == nil {
+	for _, layout := range []string{"2006", "2006-01", time.DateOnly, periodTimeLayout} {
+		if _, err := time.Parse(layout, name); len(name) == len(layout) && err == nil {
 			return true
 		}
 	}

@@ -8,21 +8,19 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 
-	cdx "github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/timestamp"
-	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipnum"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipnum"
 	"github.com/spf13/cobra"
 )
 
@@ -179,6 +177,7 @@ func (o hydrateOptions) hydrate(ctx context.Context, input string, cluster bool,
 	return layout, o.hydrateRows(ctx, catalogue, rows, writeRow)
 }
 
+// hydrateRows preserves the input row verbatim unless its donor location needs updating.
 func (o hydrateOptions) hydrateRows(ctx context.Context, catalogue *hydrateCatalogue, rows io.Reader, writeRow func([]byte) error) error {
 	resolver := loader.Loader{
 		StorageRefResolver: catalogue,
@@ -191,11 +190,11 @@ func (o hydrateOptions) hydrateRows(ctx context.Context, catalogue *hydrateCatal
 		if err != nil {
 			return err
 		}
-		fields, err := cdx.Properties(c)
+		original, err := readPywbOriginal(c)
 		if err != nil {
 			return err
 		}
-		if c.GetMct() != "warc/revisit" && !hasOriginalFields(fields) {
+		if c.GetMct() != "warc/revisit" && original == nil {
 			skipped++
 			return writeRow(row)
 		}
@@ -216,7 +215,7 @@ func (o hydrateOptions) hydrateRows(ctx context.Context, catalogue *hydrateCatal
 				c.GetSsu(), timestamp.Format14(c.GetSts().AsTime()), c.GetFilename(), c.GetOffset(), err); err != nil {
 				return err
 			}
-		case catalogue.archives.matchesOriginal(ctx, fields, donor):
+		case catalogue.archives.matchesOriginal(ctx, original, donor):
 			hydrated++
 		default:
 			resolved++
@@ -241,28 +240,7 @@ func (o hydrateOptions) hydrateRows(ctx context.Context, catalogue *hydrateCatal
 	return nil
 }
 
-func hasOriginalFields(fields map[string]any) bool {
-	for _, key := range []string{"orig.filename", "orig.offset", "orig.length"} {
-		switch fields[key] {
-		case nil, "", "-":
-		default:
-			return true
-		}
-	}
-	return false
-}
-
-func cdxNumber(value any) (int64, error) {
-	var text string
-	switch n := value.(type) {
-	case string:
-		text = n
-	case jsontext.Value:
-		text = string(n)
-	}
-	return strconv.ParseInt(text, 10, 64)
-}
-
+// scanCDXJFile streams rows from a plain or gzip-compressed index.
 func scanCDXJFile(ctx context.Context, path string, yield func([]byte) error) (err error) {
 	file, err := os.Open(path)
 	if err != nil {

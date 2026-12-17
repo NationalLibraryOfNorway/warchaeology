@@ -4,7 +4,7 @@ title: Capture indexing, serving and zipnum
 
 `warc index` creates CDX indexes for URL/time lookup in web archive collections.
 It reads WARC, WARC.gz and WACZ files, directories, and supported archive mounts.
-Export CDXJ files or populate a Badger index database for serving. To manage
+Export CDXJ, CDX11 or CDX14 files, or populate a Badger index database for serving. To manage
 collections through CDXJ uploads, see [writable index collections](writable-captures.md).
 
 ## Export captures
@@ -50,6 +50,57 @@ error. Configure pywb's archive paths separately when using exported indexes.
 separators. The schema is in `internal/cdx/proto/cdx.proto` and includes original
 URI, canonical key, source, filename, offset, stored length and request metadata.
 Use a length-delimited protobuf decoder, such as Go's `protodelim.UnmarshalFrom`.
+
+### Convert and serve standalone capture indexes
+
+Pass a CDXJ or legacy index as an explicit input. The reader recognizes CDXJ
+rows in files named `.cdx` as well as `.cdxj`, including gzip variants.
+Directory scans keep their archive suffix defaults. Named text exports are
+sorted by serialized row and identical rows are removed.
+
+```sh
+warc index --index-format cdx11 --index-file index.cdx index.cdxj
+warc index --index-format cdx14 --index-file index.cdx.gz capture.warc.gz
+warc index --index-file converted.cdxj index.cdx.gz
+warc index --index-format badger --index-dir ./catalogue index.cdx.gz
+
+warc serve index.cdxj.gz
+warc serve --warc-root /srv/warcs index.cdx
+```
+
+CDX11 exports begin with the legend ` CDX N b a m s k r M S V g`. CDX14
+exports are headerless and append original length, offset, and filename in
+that order. The reader accepts headerless rows and the delimiter declared by a
+supported legend. A dash denotes a missing value, including an unknown stored
+length. Conversion retains the stored key, timestamp, redirect and robot flags.
+Use `--pywb --index-format cdx14` when indexing WARCs to resolve donor locations.
+CDX11 drops donor locations. Both legacy formats drop CDXJ extensions such as
+request method and body while retaining the stored POST or PUT key. When a row
+identifies a single POST or PUT method but Warchaeology cannot reconstruct its
+exact key, standalone conversion and serving retain the producer's key,
+original URL, and WARC location and omit `method` and `requestBody`. Use
+`urlkey=` to retrieve the row by its stored key. Badger imports, writable
+uploads, and deletions still reject these rows.
+A legacy row cannot represent spaces inside a field. See the
+[Library of Congress CDX description](https://www.loc.gov/preservation/digital/formats/fdd/fdd000590.shtml).
+
+Direct serving expects one immutable local file sorted by key and timestamp.
+Plain files use binary search. Ordinary gzip, including concatenated members,
+is read from the beginning for each query. No database or sidecar is created.
+After the index is replaced or removed, `/ready` returns HTTP 503 until restart. Query `/cdx` by URL, or use `urlkey=` for
+the producer's exact spelling. Set `output=cdx11` or `output=cdx14` for
+fixed-column results. These responses contain data rows only.
+
+With `--warc-root`, the server scans the index once at startup and keeps a
+lookup table of distinct capture and donor filenames in memory. Servers using
+the same index and archive files can resolve the same range URLs across restarts.
+Point pywb at `/archives/cdx` and `/archives/`. Capture
+and donor filenames must refer to WARC files beneath that root. The archive
+query returns virtual filenames for HTTP GET, HEAD, and byte ranges of the
+stored WARC bytes. Importing into Badger uses the writable collection identity
+rules and creates an index-only catalogue. Each input is published after it closes
+and its close hook succeeds. Local imports apply `--long-url-keys` to wide rows
+independently of the HTTP upload line limit.
 
 ### Build a pywb index from WARCs
 
@@ -305,9 +356,22 @@ indexer records `__wb_post_sha256=<hex digest>` over the body bytes. Use the
 stored requestBody when looking up these captures. External tools that independently
 derive the Python CDXJ key can produce a different key for these large bodies.
 
+For a complete WARC containing unparseable HTTP, the index keeps the WARC
+identifier, URL, date and physical location. It omits unavailable HTTP status,
+MIME type and payload digest. A malformed request cannot supply a POST key.
+
+The index omits records with a missing or blank `WARC-Target-URI`.
+By default, a missing required target URI or an unusable capture date
+produces a warning with the source and offset.
+The next capture remains eligible, and request pairing stops at the skipped
+record. Use `--strict` to fail on the first defect. Input and output errors
+still fail the run.
+
 With `warc index --lenient`, recoverable WARC specification findings produce
 warnings and indexing continues. HTTP status, MIME type and payload digests
-are still extracted. Use `--force` to attempt recovery from record read errors.
+are still extracted. Use `--force` to scan for the next WARC or gzip
+signature after unexpected bytes between records. The reader reports skipped
+byte ranges. Truncation and strict validation errors still stop the scan.
 
 ```sh
 go test ./...
@@ -359,6 +423,40 @@ URL/time retrieval uses the package/member location. Use `--wacz-index warc`
 when a complete record-ID catalogue is needed for ID lookups or revisit
 resolution. Start with a fresh database directory when adding native WACZ
 content to a collection previously managed through CDXJ uploads.
+
+### Long URL keys
+
+Canonical lookup keys encode literal ASCII spaces as `%20` so they fit in
+one CDXJ column. The original URL retains its spelling. If an older catalogue
+contains keys with literal spaces, rebuild the affected data from source.
+
+CDXJ and CDXPB exports preserve the full lookup key, including when a WACZ
+import or pywb export needs temporary storage. Embedded CDXJ uses the key in
+its first column. Its input row limit is 1 MiB.
+
+For persistent Badger file ingestion, `--long-url-keys=preserve` (default)
+stores keys over 60,000 bytes in an overflow index. Exact queries use a digest
+lookup. Prefix and domain queries also examine the dictionary of distinct long
+keys and merge the matching captures in CDX order.
+
+Use `--long-url-keys=skip` to omit these captures from the catalogue or
+`--long-url-keys=error` to fail ingestion. Skip warnings identify the source
+path, archive members, CDXJ line or WARC offset, and key length. Re-ingesting
+with `preserve` recovers previously skipped captures. These settings apply to
+file ingestion into a persistent catalogue. File exports always preserve keys.
+
+For faster interactive prefix, host, and domain CDX searches on a Badger
+catalogue, start the server with `warc serve --index-dir ./catalogue --skip-overflow-scans`.
+These searches read only inline rows. For example, a host search for
+`example.org` can omit an overflow capture that an exact search for its
+full URL returns. Affected responses carry `X-CDX-Overflow-Skipped: true`,
+even for empty results. The console displays “Overflow keys excluded”.
+Exact replay and administrative exports retain full coverage. The default
+includes overflow rows in interactive searches.
+
+The first persistent overflow write upgrades the catalogue format marker.
+Older binaries reject that catalogue. To roll back, restore a backup made
+before the upgrade or rebuild from source with the older binary.
 
 ### Serve one embedded index directly
 
