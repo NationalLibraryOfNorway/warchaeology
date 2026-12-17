@@ -30,7 +30,7 @@ func ValidateWithCheckpoint(ctx context.Context, fs afero.Fs, path string, preHo
 	if err != nil {
 		return nil, err
 	}
-	version := validationSourceVersion(fs, path)
+	version := SourceVersion(fs, path)
 	if version != nil {
 		result, err := fileIndex.GetVersionedFileStats(key, version)
 		if err != nil {
@@ -42,7 +42,7 @@ func ValidateWithCheckpoint(ctx context.Context, fs afero.Fs, path string, preHo
 	}
 
 	result, err := PrePostHookContext(ctx, fs, path, preHook, postHook, fn)
-	if err == nil && version != nil && bytes.Equal(version, validationSourceVersion(fs, path)) {
+	if err == nil && version != nil && bytes.Equal(version, SourceVersion(fs, path)) {
 		if err := fileIndex.SaveVersionedFileStats(key, result, version); err != nil {
 			return result, fmt.Errorf("failed to save file stats: %w", err)
 		}
@@ -50,7 +50,8 @@ func ValidateWithCheckpoint(ctx context.Context, fs afero.Fs, path string, preHo
 	return result, err
 }
 
-func validationSourceVersion(fs afero.Fs, path string) []byte {
+// SourceVersion encodes the locator and file and container metadata for a checkpoint.
+func SourceVersion(fs afero.Fs, path string) []byte {
 	info, err := fs.Stat(path)
 	if err != nil {
 		// The open hook may make the source available for validation.

@@ -22,6 +22,7 @@ import (
 const DefaultDateFormat = "2006-1-2"
 
 type WarcWriterConfig struct {
+	options               WarcWriterOptions
 	reservations          sync.Map
 	compressed            bool
 	hookErrorsMu          sync.Mutex
@@ -35,6 +36,7 @@ type WarcWriterConfig struct {
 	WarcFileNameGenerator string
 	SubDirPattern         string
 	writers               map[string]*gowarc.WarcFileWriter
+	sharedStage           *sharedOutputStage
 	WarcInfoFunc          func(recordBuilder gowarc.WarcRecordBuilder) error
 	writersGuard          sync.Mutex
 	OneToOneWriter        bool
@@ -234,6 +236,7 @@ func New(cmd string, options ...func(*WarcWriterOptions)) (*WarcWriterConfig, er
 	}
 
 	return &WarcWriterConfig{
+		options:               *o,
 		compressed:            o.Compress,
 		DefaultTime:           defaultTime,
 		OutDir:                outDir,
@@ -249,17 +252,30 @@ func New(cmd string, options ...func(*WarcWriterOptions)) (*WarcWriterConfig, er
 	}, nil
 }
 
-// ReserveOutput claims the final one-to-one filename across concurrent writers.
-func (w *WarcWriterConfig) ReserveOutput(path string, date time.Time) (func() error, error) {
+// Options returns the settings used to construct this writer.
+func (w *WarcWriterConfig) Options() WarcWriterOptions {
+	o := w.options
+	o.FilePrefix = w.FilePrefix
+	o.OutDir = w.OutDir
+	return o
+}
+
+// OneToOneOutputPath returns the final filename for an input and its first record date.
+func (w *WarcWriterConfig) OneToOneOutputPath(path string, date time.Time) string {
 	dir := filepath.Join(w.OutDir, parseSubdirPattern(w.SubDirPattern, date))
-	if err := os.MkdirAll(dir, 0777); err != nil {
-		return nil, err
-	}
 	_, name := NewIdentityNamer(path, w.FilePrefix, dir).NewWarcfileName()
 	if w.compressed {
 		name += ".gz"
 	}
-	dest := filepath.Join(dir, name)
+	return filepath.Join(dir, name)
+}
+
+// ReserveOutput claims the final one-to-one filename across concurrent writers.
+func (w *WarcWriterConfig) ReserveOutput(path string, date time.Time) (func() error, error) {
+	dest := w.OneToOneOutputPath(path, date)
+	if err := os.MkdirAll(filepath.Dir(dest), 0777); err != nil {
+		return nil, err
+	}
 	lock := dest + ".reserve"
 	f, err := os.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
@@ -292,6 +308,13 @@ func (w *WarcWriterConfig) GetWarcWriterContext(ctx context.Context, path string
 		dir = filepath.Join(w.OutDir, subDir)
 	} else {
 		dir = w.OutDir
+	}
+	if w.sharedStage != nil {
+		rel, err := filepath.Rel(w.OutDir, dir)
+		if err != nil || !filepath.IsLocal(rel) {
+			return nil, fmt.Errorf("invalid output subdirectory %q", subDir)
+		}
+		dir = filepath.Join(w.sharedStage.dir, rel)
 	}
 	// create output directory if it does not exist
 	if err := os.MkdirAll(dir, 0777); err != nil {
@@ -341,11 +364,25 @@ func (w *WarcWriterConfig) GetWarcWriterContext(ctx context.Context, path string
 
 	opts := make([]gowarc.WarcFileWriterOption, 0, len(w.WarcFileWriterOptions)+1)
 	opts = append(opts, w.WarcFileWriterOptions...)
-	opts = append(opts, gowarc.WithFileNameGenerator(namer),
-		gowarc.WithBeforeFileCreationHook(func(name string) error { return w.recordHookError(w.openOutputFileHook.RunContext(ctx, name)) }),
-		gowarc.WithAfterFileCreationHook(func(name string, size int64, id string) error {
-			return w.recordHookError(w.closeOutputFileHook.RunContext(ctx, name, size, id))
-		}))
+	opts = append(opts, gowarc.WithFileNameGenerator(namer))
+	if stage := w.sharedStage; stage != nil {
+		opts = append(opts,
+			gowarc.WithBeforeFileCreationHook(func(name string) error {
+				return w.recordHookError(w.openStagedOutput(ctx, stage, name))
+			}),
+			gowarc.WithAfterFileCreationHook(func(name string, size int64, id string) error {
+				stage.mu.Lock()
+				defer stage.mu.Unlock()
+				stage.files = append(stage.files, stagedWARC{name: name, size: size, infoID: id})
+				return nil
+			}))
+	} else {
+		opts = append(opts,
+			gowarc.WithBeforeFileCreationHook(func(name string) error { return w.recordHookError(w.openOutputFileHook.RunContext(ctx, name)) }),
+			gowarc.WithAfterFileCreationHook(func(name string, size int64, id string) error {
+				return w.recordHookError(w.closeOutputFileHook.RunContext(ctx, name, size, id))
+			}))
+	}
 	ww = gowarc.NewWarcFileWriter(opts...)
 	w.writers[subDir] = ww
 
@@ -386,6 +423,7 @@ func FinalizeWriter(writer *gowarc.WarcFileWriter) error {
 // No writer or mutex is shared with the template.
 func (w *WarcWriterConfig) ForDirectory(dir string) *WarcWriterConfig {
 	return &WarcWriterConfig{
+		options:               w.options,
 		compressed:            w.compressed,
 		FilePrefix:            w.FilePrefix,
 		DefaultTime:           w.DefaultTime,
@@ -515,10 +553,18 @@ func publishStaged(staged, dest, root string, syncDir func(string) error, afterP
 		err = afterPublish()
 	}
 	if err != nil {
-		published, destErr := os.Lstat(dest)
-		if destErr == nil && os.SameFile(original, published) {
-			err = errors.Join(err, os.Remove(dest), syncDir(dir))
-		}
+		err = errors.Join(err, removePublished(dest, original, syncDir))
+	}
+	return err
+}
+
+func removePublished(dest string, original os.FileInfo, syncDir func(string) error) error {
+	published, err := os.Lstat(dest)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil && os.SameFile(original, published) {
+		return errors.Join(os.Remove(dest), syncDir(filepath.Dir(dest)))
 	}
 	return err
 }

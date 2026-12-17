@@ -646,6 +646,54 @@ func TestConversionCheckpointsFollowPublication(t *testing.T) {
 	}
 }
 
+func TestRetrySharedConversionAfterInputFailure(t *testing.T) {
+	dir, out := t.TempDir(), t.TempDir()
+	good, bad := filepath.Join(dir, "good.warc"), filepath.Join(dir, "bad.warc")
+	if err := os.WriteFile(good, append(resourceBytes(1), resourceBytes(2)...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bad, []byte("malformed WARC"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"convert", "warc", "--keep-index", "--index-dir", t.TempDir(), "--output-dir", out,
+		"--continue-on-error", "--concurrency=1", "--concurrent-writers=1", "--file-size=4KB",
+		"--min-disk-free=0", "--compress=false", good, bad}
+	if err := executeCaptureCommand(t, args...); err == nil {
+		t.Fatal("malformed input was accepted")
+	}
+	if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+		t.Fatalf("failed run left output %v, error %v", files, err)
+	}
+	if err := os.WriteFile(bad, resourceBytes(3), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := executeCaptureCommand(t, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := os.ReadDir(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 3 {
+		t.Fatalf("expected three rotated outputs, got %v", files)
+	}
+	var content bytes.Buffer
+	for _, file := range files {
+		data, err := os.ReadFile(filepath.Join(out, file.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		content.Write(data)
+	}
+	for i := 1; i <= 3; i++ {
+		if count := bytes.Count(content.Bytes(), fmt.Appendf(nil, "WARC-Target-URI: https://example.org/%d\r\n", i)); count != 1 {
+			t.Fatalf("record %d appears %d times", i, count)
+		}
+	}
+}
+
 func TestMountedConversionCheckpoints(t *testing.T) {
 	inputs := make([]string, 2)
 	for i := range inputs {
@@ -910,6 +958,61 @@ func TestIdentityRetryAfterMissingInput(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(out, filepath.Base(path))); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestConversionCheckpointRequiresOutput(t *testing.T) {
+	for _, oneToOne := range []bool{true, false} {
+		t.Run(fmt.Sprintf("one-to-one=%t", oneToOne), func(t *testing.T) {
+			source := filepath.Join(t.TempDir(), "input.warc")
+			if err := os.WriteFile(source, resourceBytes(1), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out := filepath.Join(t.TempDir(), "out")
+			if err := os.Mkdir(out, 0700); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"convert", "warc", fmt.Sprintf("--one-to-one=%t", oneToOne), "--keep-index", "--compress=false", "--min-disk-free=0", "--index-dir", t.TempDir(), "--output-dir", out, "--subdir-pattern={YYYY}", source}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatalf("resume with published output: %v", err)
+			}
+			if err := os.Rename(out, out+"-previous"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(out, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if !oneToOne {
+				newInput := filepath.Join(filepath.Dir(source), "new.warc")
+				if err := os.WriteFile(newInput, resourceBytes(2), 0600); err != nil {
+					t.Fatal(err)
+				}
+				err := executeCaptureCommand(t, append(args[:len(args)-1], "--concurrency=1", newInput, source)...)
+				if err == nil || !strings.Contains(err.Error(), "has no WARC files") {
+					t.Fatalf("resume without shared output returned %v", err)
+				}
+				if entries, err := os.ReadDir(out); err != nil || len(entries) != 0 {
+					t.Fatalf("failed resume wrote output: %v, %v", entries, err)
+				}
+				return
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(out, "2022", "input.warc")
+			if data, err := os.ReadFile(output); err != nil || !bytes.Contains(data, []byte("example.org/1")) {
+				t.Fatalf("missing reconstructed output: %v", err)
+			}
+			if err := os.WriteFile(source, append(resourceBytes(1), resourceBytes(2)...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "changed since its checkpoint") {
+				t.Fatalf("resume with a changed source returned %v", err)
+			}
+		})
 	}
 }
 

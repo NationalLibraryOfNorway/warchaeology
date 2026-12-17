@@ -34,6 +34,7 @@ type FileWalker struct {
 	FollowSymlinks bool
 	Suffixes       []string
 	ExplicitFile   func(string) bool // Additional files accepted when explicitly named.
+	SkipDirectory  func(os.FileInfo) bool
 	Fs             afero.Fs
 	processedPaths StringSet
 	closers        []io.Closer
@@ -196,6 +197,9 @@ func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root stri
 		logicalPath := fmt.Sprintf("%q:%q", location.Roots, location.Path)
 
 		if info.IsDir() {
+			if fw.SkipDirectory != nil && fw.SkipDirectory(info) {
+				return filepath.SkipDir
+			}
 			// Visit explicit roots and all archive members even without --recursive.
 			if root != path && !fw.Recursive && !mounted && currentFs.Name() != "zipfs" && currentFs.Name() != "tarfs" {
 				return filepath.SkipDir
