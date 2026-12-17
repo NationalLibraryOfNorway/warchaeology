@@ -21,7 +21,7 @@ warc index FILE/DIR... [flags]
   -c, --concurrency int                  number of input files to process in parallel (default 21)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
       --dir-root string                  export filenames relative to this directory
-  -f, --force[=true|false]               continue iterating even when record read errors occur
+  -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
       --ftp-pool-size int32              size of the FTP connection pool (default 1)
       --fulltext[=true|false]            index available text extracts in embedded Bleve
       --fulltext-dir string              Bleve index directory (default: fulltext subdirectory of the index database)
@@ -85,5 +85,6 @@ warc index FILE/DIR... [flags]
 * [warc](warc.md)     - A tool for handling warc files
 * [warc index backup](warc_index_backup.md)     - Back up an index database offline
 * [warc index compact](warc_index_compact.md)     - Reclaim index database storage offline
+* [warc index hydrate](warc_index_hydrate.md)     - Add verified revisit payload locations to an existing index for pywb
 * [warc index reset](warc_index_reset.md)     - Reset the selected index database
 * [warc index restore](warc_index_restore.md)     - Restore an index database backup offline into a new directory

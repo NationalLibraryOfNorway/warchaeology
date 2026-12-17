@@ -9,6 +9,7 @@ import (
 	"crypto/sha1"
 	"encoding/base32"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -41,13 +42,20 @@ func CanonicalKey(raw string) string {
 	return strings.ReplaceAll(key, " ", "%20")
 }
 
+// ErrMetadata identifies unusable record fields after successful archive framing.
+var ErrMetadata = errors.New("invalid capture metadata")
+
 // CaptureFromWARCHeaders identifies a record without interpreting its block.
 func CaptureFromWARCHeaders(rec gowarc.Record, source, filename string) (*Capture, error) {
+	offset, size, ok := rec.PhysicalRange()
+	if !ok {
+		return nil, errors.New("capture requires physical file coordinates")
+	}
 	wr := rec.WarcRecord
 	h := wr.WarcHeader()
 	t, err := h.GetTime(gowarc.WarcDate)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", ErrMetadata, err)
 	}
 	c := &Capture{
 		Uri:      h.Get(gowarc.WarcTargetURI),
@@ -55,8 +63,8 @@ func CaptureFromWARCHeaders(rec gowarc.Record, source, filename string) (*Captur
 		Srt:      wr.Type().String(),
 		Rid:      wr.RecordId(),
 		Rct:      h.GetId(gowarc.WarcConcurrentTo),
-		Rle:      rec.Size,
-		Offset:   rec.Offset,
+		Rle:      size,
+		Offset:   offset,
 		Source:   source,
 		Filename: filename,
 		Dig:      h.Get(gowarc.WarcPayloadDigest),
@@ -87,7 +95,7 @@ func NewCapture(rec gowarc.Record, source, filename string) (*Capture, error) {
 		if c.Dig != "" {
 			c.Ple = b.PayloadLength()
 			if c.Ple < 0 {
-				return nil, fmt.Errorf("invalid HTTP payload framing in record %s", c.Rid)
+				return nil, fmt.Errorf("%w: invalid HTTP payload framing in record %s", ErrMetadata, c.Rid)
 			}
 		}
 	} else if wr.Block().IsCached() {
@@ -96,7 +104,7 @@ func NewCapture(rec gowarc.Record, source, filename string) (*Capture, error) {
 	if b, ok := wr.Block().(gowarc.HttpResponseBlock); ok {
 		headers := b.HttpHeader()
 		if headers == nil {
-			return nil, fmt.Errorf("invalid HTTP response headers in record %s", c.Rid)
+			return nil, fmt.Errorf("%w: invalid HTTP response headers in record %s", ErrMetadata, c.Rid)
 		}
 		c.Hsc = int32(b.HttpStatusCode())
 		c.Mct = headers.Get("Content-Type")

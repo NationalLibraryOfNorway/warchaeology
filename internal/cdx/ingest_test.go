@@ -210,3 +210,12 @@ func TestCaptureResponseHeaders(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectNonphysicalCapture(t *testing.T) {
+	for _, space := range []gowarc.OffsetSpace{gowarc.Unknown, gowarc.Uncompressed} {
+		rec := gowarc.Record{Position: gowarc.Position{Space: space}}
+		if _, err := NewCapture(rec, "input", "input.warc.gz"); err == nil {
+			t.Fatalf("accepted position space %v", space)
+		}
+	}
+}

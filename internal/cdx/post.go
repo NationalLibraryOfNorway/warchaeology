@@ -312,7 +312,7 @@ func RequestMetadata(rec gowarc.Record) (method, query string, err error) {
 	}
 	headers := b.HttpHeader()
 	if headers == nil {
-		return "", "", fmt.Errorf("invalid HTTP request headers in record %s", rec.WarcRecord.RecordId())
+		return "", "", fmt.Errorf("%w: invalid HTTP request headers in record %s", ErrMetadata, rec.WarcRecord.RecordId())
 	}
 	r, err := b.PayloadBytes()
 	if err != nil {

@@ -50,10 +50,11 @@ func (f IndexFlags) AddFlags(cmd *cobra.Command) {
 func (f IndexFlags) ToOptions() (*IndexOptions, error) {
 	parser := f.WarcRecordOptionFlags
 	o := &IndexOptions{
+		Strict:            parser.StrictValidation(),
 		WarnValidation:    parser.LenientValidation(),
 		LongURLKeys:       viper.GetString("long-url-keys"),
 		WaczIndex:         viper.GetString("wacz-index"),
-		WaczConfig:        parser.ReadProfile(),
+		WaczConfig:        parser.ReadProfile() + ";metadata=3",
 		Fulltext:          viper.GetBool("fulltext"),
 		TextRebuild:       viper.GetBool("fulltext-rebuild"),
 		TextDir:           viper.GetString("fulltext-dir"),

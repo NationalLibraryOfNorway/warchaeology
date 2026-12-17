@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
@@ -85,6 +86,7 @@ type IndexOptions struct {
 	format, output, tmpDir string
 	WaczIndex              string
 	LongURLKeys            string
+	Strict                 bool
 	WarnValidation         bool
 	WaczConfig             string
 	sort                   bool
@@ -455,7 +457,7 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		if e != nil {
 			return result, warc.ErrorFrom(rec, e)
 		}
-		paired := o.PostAppend && !gap && pair(pending, c, pendingMethod, pendingQuery, method, query)
+		paired := c != nil && o.PostAppend && !gap && pair(pending, c, pendingMethod, pendingQuery, method, query)
 		gap = false
 
 		if e = emit(pending, pendingAccept); e != nil {
@@ -464,6 +466,9 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		pending = nil
 		if !o.pywb && done() {
 			break
+		}
+		if c == nil {
+			continue
 		}
 		pending = c
 		pendingAccept = accept
@@ -535,7 +540,22 @@ func checkArchiveVersion(file afero.File, version filewalker.FileVersion, source
 }
 
 func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source, filename string) (c *cdx.Capture, accept bool, method, query string, err error) {
-	defer func() { err = errors.Join(err, rec.Close()) }()
+	defer func() {
+		if !o.Strict && errors.Is(err, cdx.ErrMetadata) {
+			slog.Warn("Skipping unindexable record", "path", source, "offset", rec.Offset, "error", err)
+			c, err = nil, nil
+		}
+		err = errors.Join(err, rec.Close())
+	}()
+	if strings.TrimSpace(rec.WarcRecord.WarcHeader().Get(gowarc.WarcTargetURI)) == "" {
+		// Records such as warcinfo can legitimately lack a target. They
+		// have no URL key, but their absence is not a validation error.
+		switch rec.WarcRecord.Type() {
+		case gowarc.Request, gowarc.Response, gowarc.Resource, gowarc.Revisit:
+			err = fmt.Errorf("%w: missing WARC-Target-URI", cdx.ErrMetadata)
+		}
+		return
+	}
 	accept = true
 	if o.DefaultRecords && (rec.WarcRecord.Type() == gowarc.Resource || rec.WarcRecord.Type() == gowarc.Metadata) && rec.WarcRecord.WarcHeader().Get(gowarc.ContentType) == "application/warc-fields" {
 		accept = false
@@ -623,6 +643,9 @@ func (m *inflatedMember) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func storedLength(file io.ReaderAt, rec gowarc.Record) (int64, error) {
+	if _, _, ok := rec.PhysicalRange(); !ok {
+		return 0, errors.New("index requires a physical record position")
+	}
 	var magic [2]byte
 	if _, e := file.ReadAt(magic[:], rec.Offset); e != nil {
 		return 0, e

@@ -356,9 +356,22 @@ indexer records `__wb_post_sha256=<hex digest>` over the body bytes. Use the
 stored requestBody when looking up these captures. External tools that independently
 derive the Python CDXJ key can produce a different key for these large bodies.
 
+For a complete WARC containing unparseable HTTP, the index keeps the WARC
+identifier, URL, date and physical location. It omits unavailable HTTP status,
+MIME type and payload digest. A malformed request cannot supply a POST key.
+
+The index omits records with a missing or blank `WARC-Target-URI`.
+By default, a missing required target URI or an unusable capture date
+produces a warning with the source and offset.
+The next capture remains eligible, and request pairing stops at the skipped
+record. Use `--strict` to fail on the first defect. Input and output errors
+still fail the run.
+
 With `warc index --lenient`, recoverable WARC specification findings produce
 warnings and indexing continues. HTTP status, MIME type and payload digests
-are still extracted. Use `--force` to attempt recovery from record read errors.
+are still extracted. Use `--force` to scan for the next WARC or gzip
+signature after unexpected bytes between records. The reader reports skipped
+byte ranges. Truncation and strict validation errors still stop the scan.
 
 ```sh
 go test ./...
