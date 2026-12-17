@@ -41,9 +41,28 @@ func TestVerifiedPayloadKey(t *testing.T) {
 		t.Fatal(k, e)
 	}
 	res := makeRecord(gowarc.Resource, "body")
-	res.WarcHeader().Delete(gowarc.WarcPayloadDigest)
-	if k, e := getDigest(res); e != nil || k == "" || k == key {
-		t.Fatal(k, e)
+	resHeader := res.WarcHeader()
+	validDigest := resHeader.Get(gowarc.WarcBlockDigest)
+	staleDigest := a.WarcHeader().Get(gowarc.WarcBlockDigest)
+	resHeader.Set(gowarc.WarcPayloadDigest, validDigest)
+	if k, e := getDigest(res); e != nil || k != "resource/"+validDigest {
+		t.Fatalf("valid resource: %q, %v", k, e)
+	}
+	resHeader.Set(gowarc.WarcBlockDigest, staleDigest)
+	if k, e := getDigest(res); e != nil || k != "resource/"+validDigest {
+		t.Fatalf("valid resource payload with stale block digest: %q, %v", k, e)
+	}
+	resHeader.Set(gowarc.WarcBlockDigest, validDigest)
+	resHeader.Set(gowarc.WarcPayloadDigest, staleDigest)
+	if k, e := getDigest(res); k != "" || e == nil {
+		t.Fatalf("stale resource payload with valid block digest: %q, %v", k, e)
+	}
+	resHeader.Delete(gowarc.WarcPayloadDigest)
+	if k, e := getDigest(res); k != "" || e != nil {
+		t.Fatalf("block-only resource: %q, %v", k, e)
+	}
+	if resHeader.Has(gowarc.WarcPayloadDigest) {
+		t.Fatal("getDigest added a payload digest to a block-only resource")
 	}
 	b.WarcHeader().Set(gowarc.WarcPayloadDigest, a.WarcHeader().Get(gowarc.WarcPayloadDigest))
 	if k, e := getDigest(b); k != "" || e == nil {

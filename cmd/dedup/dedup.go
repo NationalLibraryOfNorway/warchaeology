@@ -54,6 +54,8 @@ const (
 type DedupOptions struct {
 	runStarted, runSucceeded bool
 	addMissingDigests        bool
+	readProfile              string
+	Force                    bool
 	Paths                    []string
 	Concurrency              int
 	DigestIndex              *index.DigestIndex
@@ -81,13 +83,6 @@ func (o *DedupOptions) Close() error {
 		err = errors.Join(err, o.WarcWriterConfig.Close())
 		o.WarcWriterConfig = nil
 	}
-	if o.DigestIndex != nil {
-		if o.runStarted && o.runSucceeded && err == nil {
-			err = errors.Join(err, o.DigestIndex.CommitOutputRun())
-		}
-		err = errors.Join(err, o.DigestIndex.Close())
-		o.DigestIndex = nil
-	}
 	if o.FileIndex != nil {
 		err = errors.Join(err, o.FileIndex.Close())
 		o.FileIndex = nil
@@ -95,6 +90,13 @@ func (o *DedupOptions) Close() error {
 	if o.FileWalker != nil {
 		err = errors.Join(err, o.FileWalker.Close())
 		o.FileWalker = nil
+	}
+	if o.DigestIndex != nil {
+		if o.runStarted && o.runSucceeded && err == nil {
+			err = errors.Join(err, o.DigestIndex.CommitOutputRun())
+		}
+		err = errors.Join(err, o.DigestIndex.Close())
+		o.DigestIndex = nil
 	}
 	return err
 }
@@ -123,6 +125,7 @@ func NewDedupFlags() DedupFlags {
 
 func (f DedupFlags) AddFlags(cmd *cobra.Command) {
 	f.WarcFileFlags.AddFlags(cmd)
+	cmd.Flags().Lookup(flag.Force).Usage = "report gaps at WARC boundaries and reject lossy output. Repair the input first"
 	f.InputHookFlags.AddFlags(cmd)
 	f.OutputHookFlags.AddFlags(cmd)
 	f.FileWalkerFlags.AddFlags(cmd)
@@ -203,7 +206,7 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 		gowarc.WithBufferMaxMemBytes(int64(bufferSize)),
 	}
 	warcRecordOptions = append(warcRecordOptions, f.RepairFlags.ToWarcRecordOptions()...)
-	warcRecordOptions = append(warcRecordOptions, f.WarcRecordOptionFlags.ToWarcRecordOptions()...)
+	warcRecordOptions = append(warcRecordOptions, f.WarcRecordOptionFlags.FullReadOptions()...)
 
 	addMissing := f.RepairFlags.Repair() || viper.GetBool("add-missing-digests")
 	if addMissing {
@@ -228,8 +231,11 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 	}
 
 	o := &DedupOptions{
+		readProfile: fmt.Sprintf("%s;force=%t;repair=%t;add-digests=%t;types=%v;gain=%d",
+			f.WarcRecordOptionFlags.ReadProfile(), f.WarcFileFlags.Force(), f.RepairFlags.Repair(), addMissing, recordTypes, minimumGain),
 		Paths:              fileList,
 		addMissingDigests:  addMissing,
+		Force:              f.WarcFileFlags.Force(),
 		Concurrency:        concurrency,
 		MinimumSizeGain:    minimumGain,
 		MinWARCDiskFree:    warcFree,
@@ -280,6 +286,8 @@ func NewCmdDedup() *cobra.Command {
 
 Use --add-missing-digests to calculate absent labels during this pass.
 Only selected records with verified payload digests are eligible for deduplication.
+Use the output only after dedup exits successfully, including output copied by hooks.
+If the run fails or is interrupted, discard its output and rerun with fresh output and indexes.
 Use warc audit COLLECTION to verify revisit targets in existing output.`,
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			if flags.RepairFlags.Repair() {
@@ -352,6 +360,10 @@ func (o *DedupOptions) Run() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 
+	finishOutput, err := o.WarcWriterConfig.PrepareOutput(ctx, o.FileWalker)
+	if err != nil {
+		return err
+	}
 	results := make(chan fileResult)
 	go func() {
 		defer close(done)
@@ -392,15 +404,14 @@ func (o *DedupOptions) Run() error {
 	o.FileWalker.WaitForReaders = workerPool.Wait
 
 	// Warn when file descriptor limit is below recommended value
-	err := checkFileDescriptorLimit(badgerRecommendedMaxFileDescr)
-	if err != nil {
+	if err := checkFileDescriptorLimit(badgerRecommendedMaxFileDescr); err != nil {
 		slog.Warn(err.Error())
 	}
 
 	walkErr := o.FileWalker.WalkInputs(walkCtx, o.Paths, o.ContinueOnError, func(fs afero.Fs, path string) error {
 		return workerPool.Submit(func() {
-			result, err := o.processFile(ctx, fs, path)
-			if errors.Is(err, filewalker.ErrSkipFile) && !diskspace.Exhausted(err) {
+			result, err := o.handleFileWithCheckpoint(ctx, fs, path)
+			if err == filewalker.ErrSkipFile {
 				return
 			}
 			if err != nil {
@@ -425,11 +436,12 @@ func (o *DedupOptions) Run() error {
 	workerPool.CloseWait()
 	close(results)
 	<-done
-	if err := errors.Join(walkErr, processingErr, o.WarcWriterConfig.Close(), ctx.Err()); err != nil {
+	runErr := errors.Join(walkErr, processingErr, ctx.Err())
+	if err := errors.Join(runErr, finishOutput(runErr == nil)); err != nil {
 		return err
 	}
 	for _, result := range processed {
-		if err := o.FileIndex.SaveFileStats(result.source, result.result); err != nil {
+		if err := o.FileIndex.SaveVersionedFileStats(result.source, result.result, []byte(o.readProfile)); err != nil {
 			return err
 		}
 	}
@@ -445,7 +457,7 @@ func (o *DedupOptions) Run() error {
 	return nil
 }
 
-func (o *DedupOptions) processFile(ctx context.Context, fs afero.Fs, path string) (fileResult, error) {
+func (o *DedupOptions) handleFileWithCheckpoint(ctx context.Context, fs afero.Fs, path string) (fileResult, error) {
 	var source string
 	if o.FileIndex != nil {
 		var err error
@@ -453,9 +465,15 @@ func (o *DedupOptions) processFile(ctx context.Context, fs afero.Fs, path string
 		if err != nil {
 			return fileResult{}, err
 		}
-		cached, err := o.FileIndex.GetFileStats(source)
-		if err != nil || cached != nil {
-			return fileResult{result: cached}, err
+		cached, profile, err := o.FileIndex.GetFileStatsWithVersion(source)
+		if err != nil {
+			return fileResult{}, err
+		}
+		if cached != nil && string(profile) != o.readProfile {
+			return fileResult{}, errors.New("dedup checkpoint has incompatible read settings, use a fresh index and output directory")
+		}
+		if cached != nil {
+			return fileResult{result: cached}, nil
 		}
 	}
 	if err := checkDiskSpace(o.WarcWriterConfig.OutDir, o.MinWARCDiskFree); err != nil {
@@ -464,7 +482,7 @@ func (o *DedupOptions) processFile(ctx context.Context, fs afero.Fs, path string
 	if err := checkDiskSpace(o.DigestIndex.GetDir(), o.MinIndexDiskFree); err != nil {
 		return fileResult{}, err
 	}
-	result, err := o.processInput(ctx, fs, path)
+	result, err := o.handleFile(ctx, fs, path)
 	return fileResult{result: result, source: source}, err
 }
 
@@ -482,39 +500,28 @@ func checkDiskSpace(path string, minimum bytesize.Size) error {
 	return nil
 }
 
-func (o *DedupOptions) handleFile(fs afero.Fs, path string) (result stat.Result, err error) {
-	return o.processInput(context.Background(), fs, path)
-}
-
-type donors interface {
-	WriteWithDonor(string, *gowarc.RevisitRef, func(*gowarc.RevisitRef) error) error
-}
-
-func (o *DedupOptions) processInput(ctx context.Context, fs afero.Fs, path string) (stat.Result, error) {
+func (o *DedupOptions) handleFile(ctx context.Context, fs afero.Fs, path string) (stat.Result, error) {
 	var finish func(bool) error
-	var registry donors = o.DigestIndex
-	var staged *index.FileDonors
-	if o.WarcWriterConfig.OneToOneWriter {
-		staged = o.DigestIndex.NewFileDonors()
-		registry = staged
-	}
+	started := false
 	result, err := filewalker.PrePostHookContext(ctx, fs, path, o.OpenInputFileHook, o.CloseInputFileHook, func(fs afero.Fs, path string) (stat.Result, error) {
-		return o.readFile(ctx, fs, path, registry, func(date time.Time) (warcwriterconfig.Writer, error) {
+		started = true
+		return o.readFile(ctx, fs, path, func(date time.Time) (warcwriterconfig.Writer, error) {
 			writer, done, e := o.WarcWriterConfig.WriterForInput(ctx, path, date)
 			finish = done
 			return writer, e
 		})
 	})
+	if !started && err == filewalker.ErrSkipFile && ctx.Err() == nil {
+		return result, err
+	}
 	err = errors.Join(err, ctx.Err())
 	if finish != nil {
 		err = errors.Join(err, finish(err == nil))
 	}
-	if staged != nil {
-		err = errors.Join(err, staged.Finish(err == nil))
-	}
 	return result, err
 }
-func (o *DedupOptions) readFile(ctx context.Context, fs afero.Fs, path string, registry donors, getWriter func(time.Time) (warcwriterconfig.Writer, error)) (result stat.Result, err error) {
+
+func (o *DedupOptions) readFile(ctx context.Context, fs afero.Fs, path string, getWriter func(time.Time) (warcwriterconfig.Writer, error)) (result stat.Result, err error) {
 	result = stat.NewResult(path)
 
 	file, err := fs.Open(path)
@@ -522,7 +529,7 @@ func (o *DedupOptions) readFile(ctx context.Context, fs afero.Fs, path string, r
 		return nil, err
 	}
 
-	warcReader, err := warc.NewReader(file, 0, false, false, o.WarcRecordOptions...)
+	warcReader, err := warc.NewReader(file, 0, o.Force, false, o.WarcRecordOptions...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create warc file reader: %w", errors.Join(err, file.Close()))
 	}
@@ -530,8 +537,19 @@ func (o *DedupOptions) readFile(ctx context.Context, fs afero.Fs, path string, r
 
 	var writer warcwriterconfig.Writer
 
-	records := warc.Compose(warcReader.Records(), nil, 0, 0)
+	var gap error
+	warn := warc.LogRecovery(path)
+	records := warc.Records(ctx, warcReader, func(finding error) {
+		if _, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
+			gap = fmt.Errorf("repair input before deduplication: %w", finding)
+			return
+		}
+		warn(finding)
+	})
 	for record, err := range records {
+		if gap != nil {
+			return result, errors.Join(gap, err, record.Close())
+		}
 		if err != nil {
 			return result, warc.ErrorFrom(record, err)
 		}
@@ -549,7 +567,7 @@ func (o *DedupOptions) readFile(ctx context.Context, fs afero.Fs, path string, r
 				return result, errors.Join(warc.ErrorFrom(record, err), record.Close())
 			}
 		}
-		err = o.handleRecord(registry, writer, record, result)
+		err = o.handleRecord(writer, record, result)
 		if err != nil {
 			return result, warc.ErrorFrom(record, err)
 		}
@@ -559,16 +577,20 @@ func (o *DedupOptions) readFile(ctx context.Context, fs afero.Fs, path string, r
 	return result, nil
 }
 
-func (o *DedupOptions) handleRecord(registry donors, writer warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
+func (o *DedupOptions) handleRecord(writer warcwriterconfig.Writer, record gowarc.Record, result stat.Result) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
 	warcRecord := record.WarcRecord
-	unparsed := warc.UnparsedHTTP(warcRecord)
+	unparsed := warc.RawFallback(record.Validation)
+	if !unparsed && warc.UnparsedHTTP(warcRecord) {
+		slog.Warn("Preserving unparsed HTTP", "path", result.Name(), "offset", record.Offset)
+		unparsed = true
+	}
 	if !unparsed && o.addMissingDigests {
 		switch err := addMissingDigests(warcRecord); err {
 		case nil:
 		case errMalformedPayload:
-			record.Validation = append(record.Validation, err)
+			slog.Warn("Preserving malformed payload", "path", result.Name(), "offset", record.Offset, "error", err)
 			unparsed = true
 		default:
 			return err
@@ -578,9 +600,7 @@ func (o *DedupOptions) handleRecord(registry donors, writer warcwriterconfig.Wri
 		return writeRecord(writer, warcRecord)
 	}
 	if unparsed || len(record.Validation) > 0 {
-		for _, finding := range record.Validation {
-			result.AddError(warc.ErrorFrom(record, finding))
-		}
+		warc.ReportValidation(record, result.AddError)
 		return writeRecord(writer, warcRecord)
 	}
 	digest, err := getDigest(warcRecord)
@@ -611,32 +631,34 @@ func (o *DedupOptions) handleRecord(registry donors, writer warcwriterconfig.Wri
 	if err != nil {
 		return writeRecord(writer, warcRecord)
 	}
-	return registry.WriteWithDonor(digest, revisitRef, func(revisitReference *gowarc.RevisitRef) (writeErr error) {
-		// Overlapping input files can contain copies of the same record.
-		if revisitReference == nil || (revisitRef.TargetRecordId != "" && revisitReference.TargetRecordId == revisitRef.TargetRecordId) {
-			return writeRecord(writer, warcRecord)
-		}
-		if block, ok := warcRecord.Block().(gowarc.HttpBlock); ok && block.HasTrailers() {
-			return writeRecord(writer, warcRecord)
-		}
-		if int64(revisitRefSize(revisitReference)) >= warc.StoredBodyLength(warcRecord)-int64(o.MinimumSizeGain) {
-			return writeRecord(writer, warcRecord)
-		}
-		revisit, err := warcRecord.ToRevisitRecord(revisitReference)
-		if diskspace.Exhausted(err) {
-			return err
-		}
-		if err != nil {
-			result.AddError(warc.ErrorFrom(record, err))
-			return writeRecord(writer, warcRecord)
-		}
-		defer func() { writeErr = errors.Join(writeErr, revisit.Close()) }()
-		err = writeRecord(writer, revisit)
-		if err == nil {
-			result.IncrDuplicates()
-		}
+	revisitReference, err := o.DigestIndex.ClaimDonor(digest, revisitRef)
+	if err != nil {
 		return err
-	})
+	}
+	// Overlapping input files can contain copies of the same record.
+	if revisitReference == nil || (revisitRef.TargetRecordId != "" && revisitReference.TargetRecordId == revisitRef.TargetRecordId) {
+		return writeRecord(writer, warcRecord)
+	}
+	if block, ok := warcRecord.Block().(gowarc.HttpBlock); ok && block.HasTrailers() {
+		return writeRecord(writer, warcRecord)
+	}
+	if int64(revisitRefSize(revisitReference)) >= warc.StoredBodyLength(warcRecord)-int64(o.MinimumSizeGain) {
+		return writeRecord(writer, warcRecord)
+	}
+	revisit, err := warcRecord.ToRevisitRecord(revisitReference)
+	if diskspace.Exhausted(err) {
+		return err
+	}
+	if err != nil {
+		result.AddError(warc.ErrorFrom(record, err))
+		return writeRecord(writer, warcRecord)
+	}
+	defer func() { resultErr = errors.Join(resultErr, revisit.Close()) }()
+	err = writeRecord(writer, revisit)
+	if err == nil {
+		result.IncrDuplicates()
+	}
+	return err
 }
 
 func writeRecord(writer warcwriterconfig.Writer, warcRecord gowarc.WarcRecord) error {
@@ -696,39 +718,31 @@ func getDigest(r gowarc.WarcRecord) (string, error) {
 		}
 	}
 	label := h.Get(gowarc.WarcPayloadDigest)
-	switch r.Type() {
-	case gowarc.Response:
-		if _, ok := r.Block().(gowarc.HttpResponseBlock); !ok {
-			return "", nil
-		}
-	case gowarc.Resource:
-		if label == "" {
-			label = h.Get(gowarc.WarcBlockDigest)
-		}
-	default:
-		return "", nil
-	}
 	if label == "" {
 		return "", nil
 	}
-	if err := r.Block().Cache(); err != nil {
+	block := r.Block()
+	switch r.Type() {
+	case gowarc.Response:
+		if _, ok := block.(gowarc.HttpResponseBlock); !ok {
+			return "", nil
+		}
+	case gowarc.Resource:
+	default:
+		return "", nil
+	}
+	if err := block.Cache(); err != nil {
 		return "", errors.Join(warcdigest.ErrRead, err)
 	}
-	if n, err := r.ContentLength(); err != nil || n != r.Block().Size() {
+	if n, err := r.ContentLength(); err != nil || n != block.Size() {
 		return "", errors.New("invalid content length")
 	}
-	if declared := h.Get(gowarc.WarcBlockDigest); declared != "" && !warcdigest.Equal(declared, r.Block().BlockDigest()) {
-		return "", errors.New("block digest mismatch")
-	}
-	switch block := r.Block().(type) {
+	switch block := block.(type) {
 	case gowarc.PayloadBlock:
 		if !warcdigest.Equal(label, block.PayloadDigest()) {
 			return "", errors.New("payload digest mismatch")
 		}
 	default:
-		if warcdigest.Equal(label, block.BlockDigest()) {
-			break
-		}
 		raw, err := block.RawBytes()
 		if err != nil {
 			return "", errors.Join(warcdigest.ErrRead, err)
@@ -738,9 +752,6 @@ func getDigest(r gowarc.WarcRecord) (string, error) {
 		}
 	}
 	// pywb's local CDX resolver compares the literal labels on the two records.
-	if r.Type() == gowarc.Resource && !h.Has(gowarc.WarcPayloadDigest) {
-		h.Set(gowarc.WarcPayloadDigest, label)
-	}
 	return r.Type().String() + "/" + label, nil
 }
 

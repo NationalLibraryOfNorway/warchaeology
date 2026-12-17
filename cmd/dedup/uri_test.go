@@ -66,7 +66,7 @@ func TestURITextPreserved(t *testing.T) {
 	}
 	func() {
 		defer testcheck.Close(t, o)
-		result, err := o.handleFile(afero.NewOsFs(), input)
+		result, err := o.handleFile(t.Context(), afero.NewOsFs(), input)
 		if err != nil {
 			t.Fatal(err)
 		}

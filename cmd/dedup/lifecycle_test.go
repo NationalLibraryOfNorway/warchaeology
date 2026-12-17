@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/internal/flag"
@@ -100,4 +101,30 @@ func TestConstructorFailureClosesIndexes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer testcheck.Close(t, files)
+}
+
+func TestCleanupFailureKeepsRetainedIndexPending(t *testing.T) {
+	dir := t.TempDir()
+	digest, err := index.NewDigestIndex(dir, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := &DedupOptions{DigestIndex: digest, runStarted: true, runSucceeded: true}
+	t.Cleanup(func() { _ = o.Close() })
+	if err := digest.BeginOutputRun(); err != nil {
+		t.Fatal(err)
+	}
+	wantErr := errors.New("filesystem cleanup failed after output publication")
+	fs := &failingCloseFS{Fs: afero.NewMemMapFs(), err: wantErr}
+	o.FileWalker = filewalker.New(filewalker.WithFs(fs))
+	if err := o.Close(); !errors.Is(err, wantErr) {
+		t.Fatalf("Close = %v, want %v", err, wantErr)
+	}
+	reopened, err := index.NewDigestIndex(dir, true, false)
+	if reopened != nil {
+		defer testcheck.Close(t, reopened)
+	}
+	if err == nil || !strings.Contains(err.Error(), "unfinished dedup output") {
+		t.Fatalf("reopen error = %v, want unfinished output", err)
+	}
 }

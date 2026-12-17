@@ -13,8 +13,10 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/spf13/afero"
 )
 
 func commandOutput(t *testing.T, args ...string) ([]byte, error) {
@@ -96,6 +98,45 @@ func TestCompleteMalformedHTTP(t *testing.T) {
 	}
 }
 
+func TestDedupRejectsLossBeforePublication(t *testing.T) {
+	for _, identity := range []bool{false, true} {
+		for _, gap := range []bool{false, true} {
+			t.Run(fmt.Sprintf("identity=%t/gap=%t", identity, gap), func(t *testing.T) {
+				src := filepath.Join(t.TempDir(), "input.warc")
+				out, work := t.TempDir(), t.TempDir()
+				input := resourceBytes(1)
+				start := len(input)
+				if gap {
+					input = append(append(input, "junk"...), resourceBytes(2)...)
+				} else {
+					input = append(input, "WARC"...)
+				}
+				if err := os.WriteFile(src, input, 0600); err != nil {
+					t.Fatal(err)
+				}
+				err := executeCaptureCommand(t, "dedup", "--force", fmt.Sprintf("--one-to-one=%t", identity), "--output-dir", out, "--keep-index", "--index-dir", work, src)
+				if gap {
+					if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("[%d, %d)", start, start+4)) {
+						t.Fatalf("gap: %v", err)
+					}
+				} else if tail, ok := errors.AsType[*gowarc.IncompleteRecordError](err); !ok || !tail.Final {
+					t.Fatalf("tail: %v", err)
+				}
+				if entries, err := os.ReadDir(out); err != nil || len(entries) != 0 {
+					t.Fatalf("output after loss: %v, %v", entries, err)
+				}
+				key, err := filewalker.SourceLocator(afero.NewOsFs(), src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cached, err := openCommandCheckpoints(t, "dedup", work).GetFileStats(key); err != nil || cached != nil {
+					t.Fatalf("cached after loss: %v, %v", cached, err)
+				}
+			})
+		}
+	}
+}
+
 func TestUnboundedLookupRejectsOffsetInPadding(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "input.warc")
 	if err := os.WriteFile(src, append([]byte("\r\n"), resourceBytes(1)...), 0600); err != nil {
@@ -121,6 +162,20 @@ func TestValidationIncompleteScanRetainsCause(t *testing.T) {
 	err := executeCaptureCommand(t, "validate", "--continue-on-error", src)
 	if tail, ok := errors.AsType[*gowarc.IncompleteRecordError](err); !ok || !tail.Final || tail.Stage != gowarc.WARCSignature {
 		t.Fatalf("missing terminal scan failure: %v", err)
+	}
+}
+
+func TestRetainedOutputRejectsDifferentReadPolicy(t *testing.T) {
+	for _, name := range []string{"dedup", "convert warc"} {
+		t.Run(name, func(t *testing.T) {
+			args := append(strings.Fields(name), "--keep-index", "--index-dir", t.TempDir(), "--one-to-one", "--output-dir", t.TempDir(), "../testdata/warc/single-record.warc")
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatal(err)
+			}
+			if err := executeCaptureCommand(t, append(args, "--strict")...); err == nil || !strings.Contains(err.Error(), "incompatible read settings") {
+				t.Fatalf("strict retry: %v", err)
+			}
+		})
 	}
 }
 

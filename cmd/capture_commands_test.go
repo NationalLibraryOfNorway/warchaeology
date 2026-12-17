@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/json/v2"
 	"errors"
@@ -1751,6 +1752,112 @@ func TestSkippedLongKeyStopsAtSelectedRecord(t *testing.T) {
 		})
 	}
 }
+
+func TestDedupMissingDigestModes(t *testing.T) {
+	for _, mode := range []string{"default", "--add-missing-digests", "-R", "both", "config"} {
+		t.Run(mode, func(t *testing.T) {
+			out, work := t.TempDir(), t.TempDir()
+			path := filepath.Join(t.TempDir(), "source.warc")
+			originalDigest := sha1.Sum([]byte(strings.Repeat("payload", 500)))
+			declared := []byte("WARC-Payload-Digest: sha1:" + base32.StdEncoding.EncodeToString(originalDigest[:]))
+			var input []byte
+			for id := 1; id <= 5; id++ {
+				rec := resourceBytes(id)
+				switch id {
+				case 1, 2:
+					start := bytes.Index(rec, []byte("WARC-Payload-Digest:"))
+					end := start + bytes.Index(rec[start:], []byte("\r\n")) + 2
+					rec = append(rec[:start], rec[end:]...)
+				case 5:
+					rec = bytes.Replace(rec, []byte("payloadpayload"), []byte("alteredpayload"), 1)
+				}
+				input = append(input, rec...)
+			}
+			if err := os.WriteFile(path, input, 0600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"dedup", "--one-to-one", "--compress=false", "--deterministic", "--min-size-gain=0", "--index-dir", work, "--output-dir", out, path}
+			switch mode {
+			case "both":
+				args = append(args, "-R", "--add-missing-digests")
+			case "config":
+				cfg := filepath.Join(work, "config.yaml")
+				if err := os.WriteFile(cfg, []byte("repair: true\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--config", cfg)
+			case "default":
+			default:
+				args = append(args, mode)
+			}
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			command := NewWarcCommand()
+			var diagnostics bytes.Buffer
+			command.SetErr(&diagnostics)
+			command.SetArgs(args)
+			command.SetOut(io.Discard)
+			if err := command.Execute(); err == nil {
+				t.Fatal("contradictory digest passed")
+			}
+			legacy := mode == "-R" || mode == "both" || mode == "config"
+			if strings.Contains(diagnostics.String(), "deprecated:") != legacy {
+				t.Fatalf("unexpected diagnostic %s", diagnostics.String())
+			}
+			data, err := os.ReadFile(filepath.Join(out, "source.warc"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			records := bytes.Split(data, []byte("WARC/1.1\r\n"))
+			types := map[int]string{}
+			for _, rec := range records {
+				for id := 1; id <= 5; id++ {
+					if bytes.Contains(rec, []byte(fmt.Sprintf("WARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-%012d>", id))) {
+						if bytes.Contains(rec, []byte("WARC-Type: revisit")) {
+							types[id] = "revisit"
+						} else {
+							types[id] = "full"
+						}
+						if id == 5 && (!bytes.Contains(rec, []byte("alteredpayload")) || !bytes.Contains(rec, declared)) {
+							t.Fatal("contradictory label or body lost")
+						}
+					}
+				}
+			}
+			second := "revisit"
+			if mode == "default" {
+				second = "full"
+			}
+			if len(types) != 5 || types[1] != "full" || types[2] != second || types[4] != "revisit" || types[5] != "full" {
+				t.Fatal(types)
+			}
+		})
+	}
+}
+
+func TestFullStdoutFailsCommand(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires /dev/full")
+	}
+	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout := os.Stdout
+	os.Stdout = full
+	defer func() { os.Stdout = stdout; testcheck.Close(t, full) }()
+	for _, command := range []string{"cat", "ls"} {
+		for _, keepGoing := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/continue=%t", command, keepGoing), func(t *testing.T) {
+				err := executeCaptureCommand(t, command, fmt.Sprintf("--continue-on-error=%t", keepGoing), "../testdata/warc/single-record.warc")
+				if !errors.Is(err, syscall.ENOSPC) {
+					t.Fatalf("expected ENOSPC, got %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestStandaloneIndexConversionAndImport(t *testing.T) {
 	dir := t.TempDir()
 	input := filepath.Join(dir, "input.cdxj")
@@ -1932,6 +2039,112 @@ func TestStandaloneImportWideRows(t *testing.T) {
 	}
 }
 
+func TestDedupPreservesUnparsedHTTP(t *testing.T) {
+	for _, kind := range []string{"response", "resource"} {
+		for _, add := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/add=%t", kind, add), func(t *testing.T) {
+				payload := strings.Repeat("payload", 500)
+				hash := sha1.Sum([]byte(payload))
+				digest := "sha1:" + base32.StdEncoding.EncodeToString(hash[:])
+				bad := "HTTP/1.1 invalid\r\nX-Capture: retained\r\n\r\n" + payload
+				good := "HTTP/1.1 200 OK\r\n\r\n" + payload
+				blocks := []string{bad, good, bad, bad, good}
+				var input strings.Builder
+				var ids []string
+				for i, block := range blocks {
+					id := fmt.Sprintf("urn:uuid:20add669-b781-4c66-977c-%012d", i)
+					ids = append(ids, id)
+					fmt.Fprintf(&input, "WARC/1.1\r\nWARC-Type: %s\r\nWARC-Record-ID: <%s>\r\nWARC-Date: 2021-01-02T03:04:05Z\r\nWARC-Target-URI: https://example.org/%d\r\n", kind, id, i)
+					if i != 3 {
+						fmt.Fprintf(&input, "WARC-Payload-Digest: %s\r\n", digest)
+					}
+					fmt.Fprintf(&input, "Content-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", len(block), block)
+				}
+				path := filepath.Join(t.TempDir(), "mixed.warc")
+				if err := os.WriteFile(path, []byte(input.String()), 0600); err != nil {
+					t.Fatal(err)
+				}
+				out := t.TempDir()
+				args := []string{"dedup", "--one-to-one", "--compress=false", "--min-size-gain=0", "--index-dir", t.TempDir(), "--output-dir", out, "--min-disk-free=0", "--min-index-disk-free=0", path}
+				if add {
+					args = append(args, "--add-missing-digests")
+				}
+				if err := executeCaptureCommand(t, args...); err != nil {
+					t.Fatal(err)
+				}
+				r, err := gowarc.Open(filepath.Join(out, "mixed.warc"), gowarc.ReaderConfig{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer testcheck.Close(t, r)
+				i := 0
+				for rec, err := range r.Records() {
+					if err != nil {
+						t.Fatal(err)
+					}
+					w := rec.WarcRecord
+					if w.Type() != gowarc.Warcinfo {
+						if i >= len(ids) || w.RecordId() != ids[i] {
+							t.Fatalf("unexpected record %s", w.RecordId())
+						}
+						if i == 4 {
+							if w.Type() != gowarc.Revisit || w.WarcHeader().GetId(gowarc.WarcRefersTo) != ids[1] {
+								t.Fatal("expected revisit to valid donor")
+							}
+						} else {
+							if w.Type().String() != kind {
+								t.Fatal(w.Type())
+							}
+							raw, err := w.Block().RawBytes()
+							if err != nil {
+								t.Fatal(err)
+							}
+							b, err := io.ReadAll(raw)
+							if err != nil || string(b) != blocks[i] {
+								t.Fatalf("block %d changed: %v", i, err)
+							}
+							want := digest
+							if i == 3 {
+								want = ""
+							}
+							if got := w.WarcHeader().Get(gowarc.WarcPayloadDigest); got != want {
+								t.Fatalf("digest %q, want %q", got, want)
+							}
+						}
+						i++
+					}
+					if err := rec.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if i != len(ids) {
+					t.Fatalf("read %d captures", i)
+				}
+				reportPath := filepath.Join(t.TempDir(), "audit.json")
+				if err := executeCaptureCommand(t, "audit", "--verify-payloads", "--report", reportPath, out); err == nil {
+					t.Fatal("expected malformed records to produce findings")
+				}
+				data, err := os.ReadFile(reportPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var report struct {
+					Summary struct {
+						Complete bool           `json:"scanComplete"`
+						Counts   map[string]int `json:"counts"`
+					} `json:"summary"`
+				}
+				if err := json.Unmarshal(data, &report); err != nil {
+					t.Fatal(err)
+				}
+				if !report.Summary.Complete || report.Summary.Counts["invalid-record"] != 3 || report.Summary.Counts["output-consistent"] != 1 {
+					t.Fatal(string(data))
+				}
+			})
+		}
+	}
+}
+
 func TestLegacyRequestConversion(t *testing.T) {
 	for _, format := range []string{"cdx11", "cdx14"} {
 		t.Run(format, func(t *testing.T) {
@@ -1991,6 +2204,44 @@ func TestLegacyRequestConversion(t *testing.T) {
 	}
 }
 
+func TestDedupMalformedChunkMissingDigest(t *testing.T) {
+	for _, mode := range []string{"--add-missing-digests", "-R"} {
+		t.Run(mode, func(t *testing.T) {
+			src := filepath.Join(t.TempDir(), "source.warc")
+			out := t.TempDir()
+			header := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+			bad := header + "5\r\nab"
+			var input strings.Builder
+			for i, block := range []string{bad, header + "0\r\n\r\n"} {
+				fmt.Fprintf(&input, "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-%012d>\r\nWARC-Date: 2022-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/%d\r\nContent-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", i, i, len(block), block)
+			}
+			if err := os.WriteFile(src, []byte(input.String()), 0600); err != nil {
+				t.Fatal(err)
+			}
+			logPath := filepath.Join(t.TempDir(), "dedup.log")
+			err := executeCaptureCommand(t, "dedup", mode, "--log-file", logPath, "--one-to-one", "--compress=false", "--index-dir", t.TempDir(), "--output-dir", out, src)
+			data, readErr := os.ReadFile(filepath.Join(out, "source.warc"))
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			recs := strings.Split(string(data), "WARC-Type: response\r\n")
+			if len(recs) != 3 || !strings.Contains(recs[1], bad+"\r\n\r\n") || strings.Contains(recs[1], "WARC-Payload-Digest:") || strings.Contains(recs[1], "WARC-Block-Digest:") || !strings.Contains(recs[2], fmt.Sprintf("WARC-Payload-Digest: sha256:%x", sha256.Sum256(nil))) {
+				t.Fatalf("unexpected output: %s", data)
+			}
+			log, logErr := os.ReadFile(logPath)
+			if logErr != nil {
+				t.Fatal(logErr)
+			}
+			if bytes.Count(log, []byte("retained raw block")) != 1 || bytes.Contains(log, []byte("Validation error")) {
+				t.Fatalf("raw pass-through diagnostics: %s", log)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestServeRejectsUnusedZipnumDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "catalogue")
 	err := executeCaptureCommand(t, "serve", "--index-dir", dir, "--zipnum-dir", t.TempDir(), "--address", "invalid-address")
@@ -1999,28 +2250,6 @@ func TestServeRejectsUnusedZipnumDirectory(t *testing.T) {
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {
 		t.Fatalf("catalogue stat: %v", err)
-	}
-}
-func TestFullStdoutFailsCommand(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("requires /dev/full")
-	}
-	full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout := os.Stdout
-	os.Stdout = full
-	defer func() { os.Stdout = stdout; testcheck.Close(t, full) }()
-	for _, command := range []string{"cat", "ls"} {
-		for _, keepGoing := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/continue=%t", command, keepGoing), func(t *testing.T) {
-				err := executeCaptureCommand(t, command, fmt.Sprintf("--continue-on-error=%t", keepGoing), "../testdata/warc/single-record.warc")
-				if !errors.Is(err, syscall.ENOSPC) {
-					t.Fatalf("expected ENOSPC, got %v", err)
-				}
-			})
-		}
 	}
 }
 
@@ -2038,5 +2267,19 @@ func TestValidationCheckpointRejectsChangedSource(t *testing.T) {
 	}
 	if err := executeCaptureCommand(t, args...); err == nil {
 		t.Fatal("validation accepted the changed file")
+	}
+}
+
+func TestValidationModesConflict(t *testing.T) {
+	for _, env := range []bool{false, true} {
+		args := []string{"validate", "--strict", "../testdata/warc/single-record.warc"}
+		if env {
+			t.Setenv("WARC_LENIENT", "true")
+		} else {
+			args = append(args, "--lenient")
+		}
+		if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "mutually exclusive") {
+			t.Fatalf("lenient from environment=%v: %v", env, err)
+		}
 	}
 }
