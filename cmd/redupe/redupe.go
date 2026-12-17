@@ -5,6 +5,7 @@
 package redupe
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -32,6 +33,7 @@ import (
 const (
 	minimumSizeGainFlag = "min-size-gain"
 	intervalFlag        = "interval"
+	anchorFlag          = "anchor"
 	auditFlag           = "audit"
 	reportFlag          = "report"
 	indexDirFlag        = "index-dir"
@@ -57,7 +59,8 @@ func (f *RedupeFlags) AddFlags(cmd *cobra.Command) {
 	cmd.Flags().Lookup(flag.OneToOne).Usage = "keep each input basename in each UTC period (one file per input per period)"
 	cmd.Flags().Lookup(flag.NameGenerator).Usage = "output naming strategy (default or identity, equivalent to --one-to-one)"
 	cmd.Flags().IntP(flag.Concurrency, "c", 1, flag.ConcurrencyHelp)
-	cmd.Flags().String(intervalFlag, "year", "group records by UTC year, month or day")
+	cmd.Flags().String(intervalFlag, "year", "ISO 8601 period (PnYnMnDTnHnMnS or PnW) or year, month, day")
+	cmd.Flags().String(anchorFlag, "", "UTC boundary (YYYY-MM-DD or YYYY-MM-DDThh:mm:ss, defaults to 1970-01-01)")
 	cmd.Flags().Bool(auditFlag, false, "plan without writing replacement WARCs")
 	cmd.Flags().Bool(verifyPayloadsFlag, false, "verify preview payloads or fully verify staged output")
 	cmd.Flags().Bool(manifestFlag, false, "write a source-to-output manifest for each published period")
@@ -67,7 +70,9 @@ func (f *RedupeFlags) AddFlags(cmd *cobra.Command) {
 }
 
 type RedupeOptions struct {
-	Interval                        string
+	Interval, Anchor                string
+	span                            interval
+	anchorDate                      time.Time
 	reportWriter                    io.Writer
 	Paths                           []string
 	Audit, VerifyPayloads, Manifest bool
@@ -100,6 +105,7 @@ func (f *RedupeFlags) ToRedupeOptions() (_ *RedupeOptions, err error) {
 
 	o := &RedupeOptions{
 		Interval:        viper.GetString(intervalFlag),
+		Anchor:          viper.GetString(anchorFlag),
 		Audit:           viper.GetBool(auditFlag),
 		VerifyPayloads:  viper.GetBool(verifyPayloadsFlag),
 		ReportPath:      viper.GetString(reportFlag),
@@ -161,9 +167,14 @@ func NewCmdRedupe() *cobra.Command {
 	f := NewRedupeFlags()
 	cmd := &cobra.Command{
 		Use:   "redupe SOURCE...",
-		Short: "Build new deduplicated WARC collections by capture year, month or day",
-		Long: `Build a new WARC collection for each UTC year (default), month or day. Each
-record's WARC-Date determines its output directory under --output-dir.
+		Short: "Build deduplicated WARC collections by UTC time interval",
+		Long: `Build a new WARC collection for each UTC period (default: calendar year).
+Each record's WARC-Date determines its period. Directories use the period
+start in UTC. Boundaries extend in both directions from --anchor.
+Use whole numbers, for example P1Y6M or PT1H30M. Each boundary applies
+calendar months first, clamping to the last day when needed, then adds
+days and clock time. Date-only anchors use midnight UTC.
+Weeks start on Thursday by default. Use --anchor 1970-01-05 for Mondays.
 
 Redupe resolves existing revisits against the supplied source WARCs. Within
 each period it stores the first eligible copy of a payload in full. Later
@@ -183,7 +194,7 @@ scanning the inputs. Unresolved revisits prevent publication of their periods.
 Use --audit for a reference and dependency preview. Add --verify-payloads for
 verified rewrite counts or full staged payload verification. Use --manifest
 to record source-to-output mappings.`,
-		Example:           "  warc redupe --recursive --interval month --output-dir monthly/ sources/",
+		Example:           "  warc redupe --recursive --interval month --output-dir monthly/ sources/\n  warc redupe --interval P3M --anchor 2020-02-01 --output-dir quarters/ sources/",
 		ValidArgsFunction: flag.SuffixCompletionFn,
 		RunE: func(cmd *cobra.Command, args []string) (err error) {
 			o, err := f.ToRedupeOptions()
@@ -456,23 +467,45 @@ func (o *RedupeOptions) open(ctx context.Context) (err error) {
 }
 
 func (o *RedupeOptions) validateInterval() error {
-	if o.Interval == "" {
-		o.Interval = "year"
-	}
+	// Keep the original names in reports and restart fingerprints.
 	switch o.Interval {
-	case "year", "month", "day":
-		return nil
-	default:
-		return errors.New("interval must be year, month or day")
+	case "", "P1Y":
+		o.Interval = "year"
+	case "P1M":
+		o.Interval = "month"
+	case "P1D":
+		o.Interval = "day"
 	}
+	span, err := parseInterval(o.Interval)
+	if err != nil {
+		return err
+	}
+	const epoch = "1970-01-01"
+	if o.Anchor == "" && o.Interval != "year" && o.Interval != "month" && o.Interval != "day" {
+		o.Anchor = epoch
+	}
+	anchor, err := parseAnchor(cmp.Or(o.Anchor, epoch))
+	if err != nil {
+		return err
+	}
+	o.span, o.anchorDate = span, anchor
+	return nil
+}
+
+func (o *RedupeOptions) period(date time.Time) string {
+	start := o.span.start(date, o.anchorDate)
+	if start.Year() < 0 || start.Year() > 9999 {
+		return ""
+	}
+	return start.Format(o.span.layout(o.anchorDate))
 }
 
 func managedPeriod(name string) bool {
 	if strings.HasPrefix(name, ".redupe-") {
 		return true
 	}
-	for _, layout := range []string{"2006", "2006-01", "2006-01-02"} {
-		if _, err := time.Parse(layout, name); err == nil {
+	for _, layout := range []string{"2006", "2006-01", time.DateOnly, periodTimeLayout} {
+		if _, err := time.Parse(layout, name); len(name) == len(layout) && err == nil {
 			return true
 		}
 	}

@@ -656,6 +656,7 @@ func TestIntervals(t *testing.T) {
 		{"year", []string{"2024"}},
 		{"month", []string{"2024-02", "2024-03"}},
 		{"day", []string{"2024-02-29", "2024-03-01", "2024-03-02"}},
+		{"P3M", []string{"2023-12", "2024-03"}},
 	} {
 		t.Run(tc.interval, func(t *testing.T) {
 			a := warctest.Response(t, "a", "2024-03-01T00:30:00+01:00")
@@ -665,6 +666,9 @@ func TestIntervals(t *testing.T) {
 			source := warctest.File(t, d, b, a, c)
 			o := testOptions(t, source)
 			o.Interval = tc.interval
+			if tc.interval == "P3M" {
+				o.Anchor = "2024-03-01"
+			}
 			if err := o.Run(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -996,6 +1000,9 @@ func TestStagedPayloadVerificationIsOptIn(t *testing.T) {
 	donor := warctest.ResponseWithPayload(t, "a", "2023-01-01T00:00:00Z", "original body")
 	o := testOptions(t, warctest.File(t, donor))
 	o.Manifest = false
+	if err := o.Validate(); err != nil {
+		t.Fatal(err)
+	}
 	o.report.Periods = make(map[string]*PeriodReport)
 	if err := o.open(t.Context()); err != nil {
 		t.Fatal(err)

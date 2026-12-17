@@ -17,7 +17,7 @@ The executable is named `warc`.
 | `warc recover` | Can I restore consistency across donors and revisits? | Uses the collection and any supplied originals or backups to stage, verify, and publish a recovered collection. |
 | `warc dedup` | Which captures can safely become revisits? | Writes deduplicated WARCs. Optional `--add-missing-digests` calculates absent labels during the same pass. |
 | `warc redupe --audit` | What would this rewrite produce under my chosen interval and settings? | Reports references and dependencies by period. Add `--verify-payloads` for verified rewrite counts. |
-| `warc redupe` | How do I build independently replayable collections by year, month, or day? | Verifies source bytes while writing each period and checks staged references before publication. |
+| `warc redupe` | How do I build independently replayable collections by time interval? | Verifies source bytes while writing each period and checks staged references before publication. |
 
 ## Workflow guides
 
@@ -39,7 +39,8 @@ The executable is named `warc`.
 A donor is a record that stores the payload referenced by a revisit record.
 
 `redupe` inventories all supplied WARC records, resolves revisit dependencies,
-and groups captures by UTC year, month or day (`--interval`). It retains request and metadata
+and groups captures into UTC periods using `--interval` and an optional
+`--anchor` date. It retains request and metadata
 records, accounts for identical aliases, and reports conflicting IDs or missing
 payload donors.
 

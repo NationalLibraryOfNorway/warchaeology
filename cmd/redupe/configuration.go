@@ -14,6 +14,7 @@ type RedupeConfiguration struct {
 	VerifyPayloads    bool          `json:"verify_payloads"`
 	Manifest          bool          `json:"manifest"`
 	Interval          string        `json:"interval"`
+	Anchor            string        `json:"anchor,omitzero"`
 	Policy            string        `json:"policy"`
 	MinimumSizeGain   bytesize.Size `json:"min_size_gain"`
 	Recursive         bool          `json:"recursive"`
@@ -47,6 +48,7 @@ func (o *RedupeOptions) configuration() RedupeConfiguration {
 
 	return RedupeConfiguration{
 		Interval:          o.Interval,
+		Anchor:            o.Anchor,
 		OneToOne:          writer.OneToOneWriter,
 		VerifyPayloads:    o.VerifyPayloads,
 		Manifest:          o.Manifest,

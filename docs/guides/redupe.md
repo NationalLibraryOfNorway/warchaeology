@@ -1,5 +1,5 @@
 ---
-title: Reorganize archives by year, month or day
+title: Reorganize archives by time interval
 ---
 
 `warc redupe` groups records by their WARC-Date in UTC and deduplicates within
@@ -11,6 +11,48 @@ independently.
 | `year` (default) | `YYYY` | `2025` |
 | `month` | `YYYY-MM` | `2025-03` |
 | `day` | `YYYY-MM-DD` | `2025-03-14` |
+
+## Choose a period length and start date
+
+Use an ISO 8601 period such as `P1Y6M` (18 months), `P1DT6H` (30 hours)
+or `PT1H30M` (90 minutes). In `PnYnMnDTnHnMnS`, omit unused components
+and include `T` only for clock units. For example, `P1M` is one month and
+`PT1M` is one minute. Use nonnegative whole numbers with a positive total.
+Weeks use the separate form `PnW`. The aliases `year`, `month` and `day`
+are equivalent to `P1Y`, `P1M` and `P1D`.
+
+Set `--anchor YYYY-MM-DDThh:mm:ss` to place a boundary at a specific UTC
+time. A date alone means midnight UTC. The default is `1970-01-01T00:00:00`.
+Periods extend in both directions, so captures before the anchor are included.
+Weeks span seven days from the anchor, starting on Thursday by default.
+For Monday boundaries, use `--interval P1W --anchor 1970-01-05`.
+
+```sh
+warc redupe --interval P3M --anchor 2020-02-01 \
+  --one-to-one --output-dir quarters/ --recursive sources/
+```
+
+This creates periods starting in February, May, August and November.
+A capture at `2020-01-31T23:59:59Z` goes into `2019-11/`. One at
+`2020-02-01T00:00:00Z` goes into `2020-02/`. Each period includes its start
+and excludes the start of the next period.
+
+Directories use the period start. For boundaries at midnight, year intervals
+starting on January 1 use `YYYY`, month intervals starting on the first use
+`YYYY-MM`, and other intervals use `YYYY-MM-DD`. If the anchor or interval
+requires a time of day, every directory uses `YYYY-MM-DDThhmmss`. For example,
+`--interval PT1H30M --anchor 2024-01-01T06:15:00` creates directories such
+as `2024-01-01T061500/` and `2024-01-01T074500/`.
+
+Each boundary is calculated from the original anchor. For the nth boundary,
+shift the calendar by n times the years and months, then add n times the days,
+hours, minutes and seconds. For example, `P1M1D` from January 31, 2024
+gives March 1 and April 2 as its next two boundaries.
+
+When the anchor day is missing, the boundary falls on the last day of that
+month. A monthly interval anchored on January 31 therefore starts on February
+28 or 29 and then March 31. Use the same interval and anchor for preview and
+rewrite. Changing either setting requires a fresh output and index directory.
 
 ## Example: preview and build a yearly collection
 

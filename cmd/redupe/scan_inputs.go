@@ -168,6 +168,9 @@ func (o *stream) scanInput(ctx context.Context, fs afero.Fs, path string, snapsh
 			occurrence.Digest = record.WarcHeader().Get(gowarc.WarcPayloadDigest)
 		}
 		period := o.period(date)
+		if period == "" {
+			return result, errors.Join(fmt.Errorf("period start for %s falls outside years 0000-9999", row.Date), rec.Close())
+		}
 		err = o.process(ctx, period, occurrence, &rec)
 		if err = errors.Join(err, rec.Close()); err != nil {
 			return result, err

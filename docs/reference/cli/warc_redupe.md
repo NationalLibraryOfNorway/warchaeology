@@ -3,12 +3,17 @@ title: "warc redupe"
 ---
 ## warc redupe
 
-Build new deduplicated WARC collections by capture year, month or day
+Build deduplicated WARC collections by UTC time interval
 
 ### Synopsis
 
-Build a new WARC collection for each UTC year (default), month or day. Each
-record's WARC-Date determines its output directory under --output-dir.
+Build a new WARC collection for each UTC period (default: calendar year).
+Each record's WARC-Date determines its period. Directories use the period
+start in UTC. Boundaries extend in both directions from --anchor.
+Use whole numbers, for example P1Y6M or PT1H30M. Each boundary applies
+calendar months first, clamping to the last day when needed, then adds
+days and clock time. Date-only anchors use midnight UTC.
+Weeks start on Thursday by default. Use --anchor 1970-01-05 for Mondays.
 
 Redupe resolves existing revisits against the supplied source WARCs. Within
 each period it stores the first eligible copy of a payload in full. Later
@@ -37,11 +42,13 @@ warc redupe SOURCE... [flags]
 
 ```
   warc redupe --recursive --interval month --output-dir monthly/ sources/
+  warc redupe --interval P3M --anchor 2020-02-01 --output-dir quarters/ sources/
 ```
 
 ### Options
 
 ```
+      --anchor string                   UTC boundary (YYYY-MM-DD or YYYY-MM-DDThh:mm:ss, defaults to 1970-01-01)
       --audit[=true|false]              plan without writing replacement WARCs
       --close-input-file-hook string    command to run after closing each input file; the command receives these environment variables:
                                             WARC_COMMAND contains the subcommand name
@@ -75,7 +82,7 @@ warc redupe SOURCE... [flags]
                                             ftp://user:password@host:port (endpoint only; optional trailing /)
                                         FTP paths belong in command arguments; URL queries and fragments are not supported.
 
-      --interval string                 group records by UTC year, month or day (default "year")
+      --interval string                 ISO 8601 period (PnYnMnDTnHnMnS or PnW) or year, month, day (default "year")
       --manifest[=true|false]           write a source-to-output manifest for each published period
       --min-size-gain string            minimum payload size saving required to emit a revisit (default "2KB")
       --name-generator string           output naming strategy (default or identity, equivalent to --one-to-one) (default "default")

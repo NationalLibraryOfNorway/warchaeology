@@ -97,17 +97,6 @@ func (o *RedupeOptions) addFinding(y string, f Finding) error {
 	return nil
 }
 
-func (o *RedupeOptions) period(date time.Time) string {
-	layout := "2006"
-	switch o.Interval {
-	case "month":
-		layout = "2006-01"
-	case "day":
-		layout = "2006-01-02"
-	}
-	return date.UTC().Format(layout)
-}
-
 func (o *RedupeOptions) periodReport(period string) *PeriodReport {
 	if o.report.Periods[period] == nil {
 		o.report.Periods[period] = &PeriodReport{}

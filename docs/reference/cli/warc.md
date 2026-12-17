@@ -32,7 +32,7 @@ Redupe builds independently replayable periods. Preview with redupe --audit and 
 * [warc index](warc_index.md)     - Index archives or convert capture indexes
 * [warc ls](warc_ls.md)     - List WARC record fields
 * [warc recover](warc_recover.md)     - Restore missing revisit targets and correct payload digests in deduplicated WARCs
-* [warc redupe](warc_redupe.md)     - Build new deduplicated WARC collections by capture year, month or day
+* [warc redupe](warc_redupe.md)     - Build deduplicated WARC collections by UTC time interval
 * [warc repair](warc_repair.md)     - Correct records using their own bytes
 * [warc serve](warc_serve.md)     - Serve a Badger index, zipnum cluster, WACZ, or standalone CDX index
 * [warc validate](warc_validate.md)     - Validate WARC files

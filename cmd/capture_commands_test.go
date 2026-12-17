@@ -28,6 +28,7 @@ import (
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/redupe"
 	"github.com/nationallibraryofnorway/warchaeology/v5/cmd/validate"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/cdxstore"
@@ -1833,7 +1834,7 @@ func TestRedupePreviewLeavesOnlyReport(t *testing.T) {
 }
 
 func TestRedupeRestartRejectsChangedInputs(t *testing.T) {
-	for _, change := range []string{"added", "removed", "modified", "container", "interval", "selection"} {
+	for _, change := range []string{"added", "removed", "modified", "container", "interval", "anchor", "selection"} {
 		t.Run(change, func(t *testing.T) {
 			src, work, out := t.TempDir(), t.TempDir(), t.TempDir()
 			path := filepath.Join(src, "a.warc")
@@ -1871,7 +1872,8 @@ func TestRedupeRestartRejectsChangedInputs(t *testing.T) {
 				err = os.Chtimes(path, time.Unix(123, 0), time.Unix(123, 0))
 			case "interval":
 				args = append(args, "--interval=month")
-
+			case "anchor":
+				args = append(args, "--anchor=2020-02-01")
 			case "selection":
 				args = append(args, "--recursive")
 			}
@@ -2603,5 +2605,53 @@ echo "$WARC_HOOK_TYPE $WARC_SRC_FILE_NAME" >> "$HOOK_LOG"
 	}
 	if _, err := r.Next(); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected only warcinfo in alias file, got %v", err)
+	}
+}
+
+func TestRedupeAnchoredPreviewAndRewrite(t *testing.T) {
+	for _, tc := range []struct{ spec, anchor, boundary, first, second string }{
+		{"P3M", "2020-02-01", "2022-02-01T00:00:00", "2021-11", "2022-02"},
+		{"PT1H30M", "2022-01-01T00:15:00", "2022-01-01T00:15:00", "2021-12-31T224500", "2022-01-01T001500"},
+		{"P1MT1H", "2022-01-01T00:00:00", "2022-02-01T01:00:00", "2022-01-01T000000", "2022-02-01T010000"},
+	} {
+		t.Run(tc.spec, func(t *testing.T) {
+			input := filepath.Join(t.TempDir(), "batch.warc")
+			boundary := bytes.Replace(resourceBytes(2), []byte("2022-01-01T00:00:00"), []byte(tc.boundary), 1)
+			if err := os.WriteFile(input, append(resourceBytes(1), boundary...), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out := t.TempDir()
+			args := []string{"redupe", "--interval", tc.spec, "--anchor", tc.anchor, "--one-to-one", "--output-dir", out, "--index-dir", t.TempDir(), input}
+			for _, audit := range []bool{true, false} {
+				path := filepath.Join(t.TempDir(), "report.json")
+				if err := executeCaptureCommand(t, append(args, fmt.Sprintf("--audit=%t", audit), "--report", path)...); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var report redupe.Report
+				if err := json.Unmarshal(data, &report); err != nil {
+					t.Fatal(err)
+				}
+				if report.Configuration.Interval != tc.spec || report.Configuration.Anchor != tc.anchor || len(report.Periods) != 2 {
+					t.Fatalf("unexpected report: %s", data)
+				}
+				for _, period := range []string{tc.first, tc.second} {
+					if p := report.Periods[period]; p == nil || p.Selected != 1 || p.Completed == audit {
+						t.Fatalf("unexpected %s report: %+v", period, p)
+					}
+					if !audit {
+						if _, err := os.Stat(filepath.Join(out, period, "batch.warc.gz")); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			}
+			if err := executeCaptureCommand(t, args...); err != nil {
+				t.Fatalf("restart: %v", err)
+			}
+		})
 	}
 }
