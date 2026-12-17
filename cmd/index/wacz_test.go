@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -26,8 +25,30 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testhook"
 	"github.com/spf13/afero"
 )
+
+func TestMain(m *testing.M) {
+	testhook.Main(m, runHook)
+}
+
+func runHook(mode string) error {
+	switch os.Getenv(hooks.EnvHookType) {
+	case "OpenInputFile":
+		switch mode {
+		case "0":
+			return nil
+		case "1":
+			return errors.New("input rejected")
+		case "10":
+			os.Exit(10)
+		}
+	case "CloseInputFile":
+		return os.WriteFile(os.Getenv("HOOK_LOG"), []byte(os.Getenv(hooks.EnvFileName)), 0600)
+	}
+	return fmt.Errorf("unexpected input hook %q", mode)
+}
 
 func TestWACZImportAndRetrieve(t *testing.T) {
 	fixture := fixtures(t)[0]
@@ -310,9 +331,6 @@ func TestContinuePastInvalidWACZ(t *testing.T) {
 }
 
 func TestWACZInputHooks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires shell hooks")
-	}
 	dir := t.TempDir()
 	name := filepath.Join(dir, "input.wacz")
 	if err := os.WriteFile(name, leafPackage(t), 0600); err != nil {
@@ -322,14 +340,7 @@ func TestWACZInputHooks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "closed")
 			t.Setenv("HOOK_LOG", log)
-			open := filepath.Join(dir, "open")
-			closeHook := filepath.Join(dir, "close")
-			if err := os.WriteFile(open, []byte("#!/bin/sh\nexit "+tc.exit+"\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(closeHook, []byte("#!/bin/sh\nprintf '%s' \"$WARC_FILE_NAME\" > \"$HOOK_LOG\"\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
+			hook := testhook.Executable(t, tc.exit)
 			var out bytes.Buffer
 			sink, err := cdx.NewOutput(&out, "-", "cdxj", "", false)
 			if err != nil {
@@ -341,11 +352,11 @@ func TestWACZInputHooks(t *testing.T) {
 			if tc.name == "excluded" {
 				o.FileWalker.Suffixes = []string{".warc.gz"}
 			}
-			o.OpenInputFileHook, err = hooks.NewOpenInputFileHook("index", open)
+			o.OpenInputFileHook, err = hooks.NewOpenInputFileHook("index", hook)
 			if err != nil {
 				t.Fatal(err)
 			}
-			o.CloseInputFileHook, err = hooks.NewCloseInputFileHook("index", closeHook)
+			o.CloseInputFileHook, err = hooks.NewCloseInputFileHook("index", hook)
 			if err != nil {
 				t.Fatal(err)
 			}

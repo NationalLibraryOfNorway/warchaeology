@@ -5,15 +5,17 @@ package dedup
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
 	auditcmd "github.com/nationallibraryofnorway/warchaeology/v5/cmd/audit"
@@ -21,11 +23,52 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/audit"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/index"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testhook"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warctest"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 )
+
+func TestMain(m *testing.M) {
+	testhook.Main(m, runHook)
+}
+
+func runHook(_ string) error {
+	dir := os.Getenv("DEDUP_TEST_SYNC")
+	wait := func(name string) error {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return testhook.WaitFor(ctx, filepath.Join(dir, name))
+	}
+	src := filepath.Base(os.Getenv("WARC_SRC_FILE_NAME"))
+	switch os.Getenv("WARC_HOOK_TYPE") {
+	case "OpenInputFile":
+		switch filepath.Base(os.Getenv("WARC_FILE_NAME")) {
+		case "revisit.warc":
+			return wait("claimed")
+		case "skip.warc":
+			os.Exit(10)
+		}
+	case "OpenOutputFile":
+		if src == "donor.warc" {
+			if err := os.WriteFile(filepath.Join(dir, "claimed"), nil, 0600); err != nil {
+				return err
+			}
+			return wait("revisit-published")
+		}
+	case "CloseOutputFile":
+		if src == "revisit.warc" {
+			return os.WriteFile(filepath.Join(dir, "revisit-published"), nil, 0600)
+		}
+		if src == "donor.warc" && os.Getenv("DEDUP_TEST_FAIL") == "1" {
+			return errors.New("donor publication failed")
+		}
+	default:
+		return fmt.Errorf("unexpected hook %q", os.Getenv("WARC_HOOK_TYPE"))
+	}
+	return nil
+}
 
 var (
 	testDataDir = filepath.Join("..", "..", "testdata")
@@ -98,44 +141,6 @@ func TestDedupOptionsCompleteDeterministicSortsPaths(t *testing.T) {
 }
 
 func TestOneToOneDonorsAreVisibleBeforePublication(t *testing.T) {
-	if _, err := exec.LookPath("sh"); err != nil {
-		t.Skip("an sh executable is required for file hooks")
-	}
-	const hooks = `#!/bin/sh
-set -eu
-wait_for() {
-    remaining=200
-    while [ ! -f "$DEDUP_TEST_SYNC/$1" ] && [ "$remaining" -gt 0 ]; do
-        sleep 0.05
-        remaining=$((remaining - 1))
-    done
-    if [ ! -f "$DEDUP_TEST_SYNC/$1" ]; then
-        echo "timed out waiting for $1"
-        exit 1
-    fi
-}
-case "$WARC_HOOK_TYPE" in
-    OpenInputFile)
-        case "${WARC_FILE_NAME##*/}" in
-            revisit.warc) wait_for claimed ;;
-            skip.warc) exit 10 ;;
-        esac ;;
-    OpenOutputFile)
-        if [ "${WARC_SRC_FILE_NAME##*/}" = donor.warc ]; then
-            touch "$DEDUP_TEST_SYNC/claimed"
-            wait_for revisit-published
-        fi ;;
-    CloseOutputFile)
-        case "${WARC_SRC_FILE_NAME##*/}" in
-            revisit.warc) touch "$DEDUP_TEST_SYNC/revisit-published" ;;
-            donor.warc)
-                if [ "$DEDUP_TEST_FAIL" = 1 ]; then
-                    echo "donor publication failed"
-                    exit 1
-                fi ;;
-        esac ;;
-esac
-`
 	for _, scenario := range []struct {
 		name string
 		fail string
@@ -160,10 +165,7 @@ esac
 				}
 			}
 
-			hook := filepath.Join(syncDir, "hook")
-			if err := os.WriteFile(hook, []byte(hooks), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			hook := testhook.Executable(t, "donor")
 			t.Setenv("DEDUP_TEST_SYNC", syncDir)
 			t.Setenv("DEDUP_TEST_FAIL", scenario.fail)
 			runErr := runDedupCommand(t, input,

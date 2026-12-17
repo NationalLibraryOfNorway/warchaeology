@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -30,10 +29,31 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/inventory"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testhook"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warctest"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 )
+
+func TestMain(m *testing.M) {
+	testhook.Main(m, runHook)
+}
+
+func runHook(mode string) error {
+	switch mode {
+	case "second-close":
+		return testhook.FailSecondClose()
+	case "block-file":
+		return os.Mkdir(os.Getenv("WARC_FILE_NAME"), 0700)
+	case "wait":
+		if err := os.WriteFile(os.Getenv("TEST_HOOK_STARTED"), nil, 0600); err != nil {
+			return err
+		}
+		time.Sleep(30 * time.Second)
+		return errors.New("hook was not cancelled")
+	}
+	return fmt.Errorf("unexpected hook mode %q", mode)
+}
 
 func testOptions(t *testing.T, paths ...string) *RedupeOptions {
 	t.Helper()
@@ -372,20 +392,12 @@ func TestRetainContextRecordsAndResources(t *testing.T) {
 }
 
 func TestOutputFailureAndResume(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell hook fixture")
-	}
 	a := warctest.Response(t, "a", "2022-01-01T00:00:00Z")
 	b := warctest.Revisit(t, "b", "2023-01-01T00:00:00Z", a)
 	source := warctest.File(t, a, b)
 	o := testOptions(t, source)
-	hookDir := t.TempDir()
-	hook := filepath.Join(hookDir, "hook")
-	// The second close fails once. Completed 2022 must remain available.
-	script := "#!/bin/sh\nif [ -f '" + hookDir + "/first' ] && [ ! -f '" + hookDir + "/failed' ]; then touch '" + hookDir + "/failed'; exit 1; fi\ntouch '" + hookDir + "/first'\n"
-	if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("TEST_HOOK_DIR", t.TempDir())
+	hook := testhook.Executable(t, "second-close")
 	config, err := warcwriterconfig.New("redupe", warcwriterconfig.WithOutDir(o.OutputDir), warcwriterconfig.WithCloseOutputFileHook(hook))
 	if err != nil {
 		t.Fatal(err)
@@ -513,14 +525,8 @@ func TestMissingAndDifferentlyEncodedDigests(t *testing.T) {
 }
 
 func TestWriteFailureDoesNotPublish(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell hook fixture")
-	}
 	o := testOptions(t, warctest.File(t, warctest.Response(t, "a", "2023-01-01T00:00:00Z")))
-	hook := filepath.Join(t.TempDir(), "hook")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nmkdir \"$WARC_FILE_NAME\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	hook := testhook.Executable(t, "block-file")
 	var err error
 	o.WriterConfig, err = warcwriterconfig.New("redupe", warcwriterconfig.WithOutDir(o.OutputDir), warcwriterconfig.WithOpenOutputFileHook(hook))
 	if err != nil {
@@ -621,23 +627,28 @@ func TestChainDepthAndNoClosestFallback(t *testing.T) {
 }
 
 func TestCancellationDuringOutputHook(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell hook fixture")
-	}
 	o := testOptions(t, warctest.File(t, warctest.Response(t, "a", "2023-01-01T00:00:00Z")))
-	hook := filepath.Join(t.TempDir(), "hook")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexec sleep 30\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	marker := filepath.Join(t.TempDir(), "started")
+	t.Setenv("TEST_HOOK_STARTED", marker)
+	hook := testhook.Executable(t, "wait")
 	var err error
 	o.WriterConfig, err = warcwriterconfig.New("redupe", warcwriterconfig.WithOutDir(o.OutputDir), warcwriterconfig.WithOpenOutputFileHook(hook))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- o.Run(ctx) }()
+	startErr := testhook.WaitFor(ctx, marker)
 	started := time.Now()
-	if err := o.Run(ctx); err == nil {
+	cancel()
+	err = <-done
+	if startErr != nil {
+		t.Fatalf("hook failed to start: %v (run: %v)", startErr, err)
+	}
+	if err == nil {
 		t.Fatal("cancelled output succeeded")
 	}
 	if time.Since(started) > 5*time.Second {

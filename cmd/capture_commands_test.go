@@ -39,10 +39,49 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/archiveapi"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/server/coreserver"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v5/internal/testhook"
 	"github.com/nationallibraryofnorway/warchaeology/v5/internal/zipnum"
 	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 )
+
+func TestMain(m *testing.M) {
+	testhook.Main(m, runHook)
+}
+
+func runHook(mode string) error {
+	switch mode {
+	case "skip":
+		os.Exit(10)
+	case "reject":
+		return errors.New(hookRejection)
+	case "reject-bad":
+		if filepath.Base(os.Getenv("WARC_SRC_FILE_NAME")) == "bad.warc" {
+			return errors.New(hookRejection)
+		}
+		return nil
+	case "second-close":
+		return testhook.FailSecondClose()
+	case "log-output":
+		kind := os.Getenv("WARC_HOOK_TYPE")
+		if kind == "CloseOutputFile" {
+			info, err := os.Stat(os.Getenv("WARC_FILE_NAME"))
+			if err != nil {
+				return err
+			}
+			if os.Getenv("WARC_INFO_ID") == "" || os.Getenv("WARC_SIZE") != fmt.Sprint(info.Size()) {
+				return errors.New("invalid close hook metadata")
+			}
+		}
+		f, err := os.OpenFile(os.Getenv("HOOK_LOG"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(f, kind, os.Getenv("WARC_SRC_FILE_NAME"))
+		return errors.Join(err, f.Close())
+	}
+	return fmt.Errorf("unexpected hook mode %q", mode)
+}
 
 func TestZipnumSubcommands(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -515,11 +554,8 @@ func TestRetainedDedupSources(t *testing.T) {
 		if err = f.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if i == 0 && runtime.GOOS != "windows" {
-			hook := filepath.Join(t.TempDir(), "skip")
-			if err = os.WriteFile(hook, []byte("#!/bin/sh\nexit 10\n"), 0700); err != nil {
-				t.Fatal(err)
-			}
+		if i == 0 {
+			hook := testhook.Executable(t, "skip")
 			if err := executeCaptureCommand(t, append(args, "--open-input-file-hook", hook, p)...); err != nil {
 				t.Fatal(err)
 			}
@@ -607,14 +643,7 @@ const hookRejection = "test hook rejected publication"
 
 func rejectingHook(t *testing.T) string {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell hook")
-	}
-	path := filepath.Join(t.TempDir(), "reject-hook")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\necho '"+hookRejection+"' >&2\nexit 1\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	return path
+	return testhook.Executable(t, "reject")
 }
 
 func TestConversionCheckpointsFollowPublication(t *testing.T) {
@@ -1102,14 +1131,8 @@ func TestFulltextIndexesMixedCaseResources(t *testing.T) {
 }
 
 func TestIdentityCheckpointIsolatesHookFailure(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses a shell hook")
-	}
 	dir, work := t.TempDir(), t.TempDir()
-	hook := filepath.Join(dir, "close-hook")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\ncase \"$WARC_SRC_FILE_NAME\" in */bad.warc) exit 1;; esac\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	hook := testhook.Executable(t, "reject-bad")
 	good, bad := filepath.Join(dir, "good.warc"), filepath.Join(dir, "bad.warc")
 	for i, path := range []string{good, bad} {
 		if err := os.WriteFile(path, resourceBytes(i), 0600); err != nil {
@@ -1970,27 +1993,14 @@ func TestDedupMissingDigestModes(t *testing.T) {
 }
 
 func TestRedupeRestartsPublication(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("POSIX shell hook")
-	}
 	dir, output, work := t.TempDir(), t.TempDir(), t.TempDir()
-	source, hook := filepath.Join(dir, "source.warc"), filepath.Join(dir, "hook")
+	source := filepath.Join(dir, "source.warc")
 	records := append(resourceBytes(1), bytes.Replace(resourceBytes(2), []byte("2022-01"), []byte("2023-01"), 1)...)
 	if err := os.WriteFile(source, records, 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("WARC_TEST_HOOK_DIR", dir)
-	script := `#!/bin/sh
-cd "$WARC_TEST_HOOK_DIR" || exit 1
-if test -f first && ! test -f failed; then
-    touch failed
-    exit 1
-fi
-touch first
-`
-	if err := os.WriteFile(hook, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv("TEST_HOOK_DIR", dir)
+	hook := testhook.Executable(t, "second-close")
 	args := []string{"redupe", "--index-dir", work, "--output-dir", output, "--close-output-file-hook", hook, "--manifest", source}
 	if err := executeCaptureCommand(t, append(args, "--audit", "--verify-payloads")...); err != nil {
 		t.Fatal(err)
@@ -2554,9 +2564,6 @@ func TestRedupeIdentityCollision(t *testing.T) {
 }
 
 func TestRedupeIdentityAliasHooks(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires shell hooks")
-	}
 	dir, out := t.TempDir(), t.TempDir()
 	for _, name := range []string{"a.warc", "b.warc"} {
 		if err := os.WriteFile(filepath.Join(dir, name), resourceBytes(1), 0600); err != nil {
@@ -2565,17 +2572,7 @@ func TestRedupeIdentityAliasHooks(t *testing.T) {
 	}
 	log := filepath.Join(t.TempDir(), "hooks")
 	t.Setenv("HOOK_LOG", log)
-	hook := filepath.Join(t.TempDir(), "hook")
-	if err := os.WriteFile(hook, []byte(`#!/bin/sh
-set -eu
-if [ "$WARC_HOOK_TYPE" = CloseOutputFile ]; then
-  test -n "$WARC_INFO_ID"
-  test "$WARC_SIZE" -eq "$(wc -c < "$WARC_FILE_NAME")"
-fi
-echo "$WARC_HOOK_TYPE $WARC_SRC_FILE_NAME" >> "$HOOK_LOG"
-`), 0700); err != nil {
-		t.Fatal(err)
-	}
+	hook := testhook.Executable(t, "log-output")
 	if err := executeCaptureCommand(t, "redupe", "--one-to-one", "--output-dir", out, "--index-dir", t.TempDir(), "--open-output-file-hook", hook, "--close-output-file-hook", hook, dir); err != nil {
 		t.Fatal(err)
 	}
