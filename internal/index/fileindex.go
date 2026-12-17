@@ -4,6 +4,7 @@
 package index
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -51,9 +52,28 @@ func (idx *FileIndex) SetValidationProfile(profile string) {
 	idx.keyPrefix = fmt.Sprintf("\x00validate-v1/%x/", digest)
 }
 
-func (idx *FileIndex) GetFileStats(key string) (result stat.Result, err error) {
+func (idx *FileIndex) GetFileStats(key string) (stat.Result, error) {
+	return idx.GetVersionedFileStats(key, nil)
+}
+
+// GetVersionedFileStats treats a missing or different source version as a cache miss.
+func (idx *FileIndex) GetVersionedFileStats(key string, version []byte) (result stat.Result, err error) {
 	err = runWithConflictRetry(func() error {
 		return idx.db.View(func(txn *badger.Txn) error {
+			if version != nil {
+				item, err := txn.Get(idx.versionKey(key))
+				if err != nil {
+					return err
+				}
+				if err := item.Value(func(stored []byte) error {
+					if !bytes.Equal(stored, version) {
+						return badger.ErrKeyNotFound
+					}
+					return nil
+				}); err != nil {
+					return err
+				}
+			}
 			item, err := txn.Get([]byte(idx.keyPrefix + key))
 			if err != nil {
 				return err
@@ -71,8 +91,24 @@ func (idx *FileIndex) GetFileStats(key string) (result stat.Result, err error) {
 }
 
 func (idx *FileIndex) SaveFileStats(key string, result stat.Result) error {
+	return idx.SaveVersionedFileStats(key, result, nil)
+}
+
+func (idx *FileIndex) versionKey(key string) []byte {
+	return []byte("\x00source-version/" + idx.keyPrefix + key)
+}
+
+// SaveVersionedFileStats persists the source version and result in one transaction.
+func (idx *FileIndex) SaveVersionedFileStats(key string, result stat.Result, version []byte) error {
 	err := runWithConflictRetry(func() error {
 		return idx.db.Update(func(txn *badger.Txn) error {
+			if result == nil || version == nil {
+				if err := txn.Delete(idx.versionKey(key)); err != nil {
+					return err
+				}
+			} else if err := txn.Set(idx.versionKey(key), version); err != nil {
+				return err
+			}
 			if result == nil {
 				return txn.Delete([]byte(idx.keyPrefix + key))
 			}

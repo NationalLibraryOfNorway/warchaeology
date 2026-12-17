@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os/signal"
 	"syscall"
@@ -48,6 +49,21 @@ type ValidateOptions struct {
 	warcRecordOptions  []gowarc.WarcRecordOption
 	openInputFileHook  hooks.OpenInputFileHook
 	closeInputFileHook hooks.CloseInputFileHook
+}
+
+type validationProfile struct {
+	Force          bool
+	RecordNumber   int
+	RecordLimit    int
+	Offset         int64
+	HashAlgorithm  string
+	Strict         bool
+	Lenient        bool
+	LaxHostParsing bool
+	ResponseCode   string
+	RecordIDs      []string
+	RecordTypes    []string
+	MIMETypes      []string
 }
 
 func NewValidateFlags() ValidateFlags {
@@ -149,9 +165,20 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 		if err != nil {
 			return nil, fmt.Errorf("failed to create file index: %w", err)
 		}
-		profile, err := json.Marshal([]any{o.force, o.recordNum, o.recordCount, o.offset, o.hashFunction,
-			f.WarcRecordOptionFlags.StrictValidation(), f.WarcRecordOptionFlags.LenientValidation(), f.WarcRecordOptionFlags.LaxHostParsing(),
-			f.FilterFlags.ResponseCode(), f.FilterFlags.RecordId(), f.FilterFlags.RecordType(), f.FilterFlags.MimeType()})
+		profile, err := json.Marshal(validationProfile{
+			Force:          o.force,
+			RecordNumber:   o.recordNum,
+			RecordLimit:    o.recordCount,
+			Offset:         o.offset,
+			HashAlgorithm:  o.hashFunction,
+			Strict:         f.WarcRecordOptionFlags.StrictValidation(),
+			Lenient:        f.WarcRecordOptionFlags.LenientValidation(),
+			LaxHostParsing: f.WarcRecordOptionFlags.LaxHostParsing(),
+			ResponseCode:   f.FilterFlags.ResponseCode(),
+			RecordIDs:      f.FilterFlags.RecordId(),
+			RecordTypes:    f.FilterFlags.RecordType(),
+			MIMETypes:      f.FilterFlags.MimeType(),
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -258,7 +285,7 @@ func (o *ValidateOptions) Run() (runErr error) {
 
 	walkErr := o.FileWalker.WalkInputs(ctx, o.paths, o.continueOnError, func(fs afero.Fs, path string) error {
 		return workerPool.Submit(func() {
-			result, err := filewalker.Preposterous(fs, path, o.openInputFileHook, o.closeInputFileHook, o.FileIndex, func(fs afero.Fs, path string) (stat.Result, error) { return o.handleFile(ctx, fs, path) })
+			result, err := filewalker.ValidateWithCheckpoint(ctx, fs, path, o.openInputFileHook, o.closeInputFileHook, o.FileIndex, func(fs afero.Fs, path string) (stat.Result, error) { return o.handleFile(ctx, fs, path) })
 			if errors.Is(err, filewalker.ErrSkipFile) && !diskspace.Exhausted(err) {
 				return
 			} else if err != nil {
@@ -289,6 +316,11 @@ func (o *ValidateOptions) handleFile(ctx context.Context, fs afero.Fs, path stri
 	}
 	defer func() { resultErr = errors.Join(resultErr, file.Close()) }()
 
+	if o.offset != 0 {
+		if _, err := file.Seek(o.offset, io.SeekStart); err != nil {
+			return result, fmt.Errorf("seek to byte offset %d: %w", o.offset, err)
+		}
+	}
 	countingReader := NewCountingReader(file, o.hashFunction)
 	defer func() {
 		result.SetHash(countingReader.Hash())

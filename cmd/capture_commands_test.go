@@ -1887,3 +1887,20 @@ func TestFullStdoutFailsCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestValidationCheckpointRejectsChangedSource(t *testing.T) {
+	input := filepath.Join(t.TempDir(), "input.warc")
+	if err := os.WriteFile(input, resourceBytes(1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"validate", "--keep-index", "--index-dir", t.TempDir(), input}
+	if err := executeCaptureCommand(t, args...); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(input, []byte("truncated archive"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := executeCaptureCommand(t, args...); err == nil {
+		t.Fatal("validation accepted the changed file")
+	}
+}
