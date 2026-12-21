@@ -92,7 +92,11 @@ func (f *WarcWriterConfigFlags) AddFlags(cmd *cobra.Command, options ...func(*Wa
 	flags.String(NameGenerator, "default", NameGeneratorHelp)
 	flags.String(SubdirPattern, "", SubdirPatternHelp)
 	flags.StringP(OutputDir, "w", ".", OutputDirHelp)
-	flags.String(WarcVersion, "1.1", WarcVersionHelp)
+	if f.name == "repair" {
+		flags.String(WarcVersion, "preserve", "preserve each record's WARC version or force 1.0 or 1.1")
+	} else {
+		flags.String(WarcVersion, "1.1", WarcVersionHelp)
+	}
 	flags.Bool(OneToOne, f.defaultOneToOne, OneToOneHelp)
 
 	var lastErr error
@@ -185,6 +189,10 @@ func (f *WarcWriterConfigFlags) ToWarcWriterConfig() (*warcwriterconfig.WarcWrit
 	options, err := f.WriterOptions()
 	if err != nil {
 		return nil, err
+	}
+	if f.name == "repair" && options.WarcVersion == "preserve" {
+		// Only generated records without a source use the writer default.
+		options.WarcVersion = "1.1"
 	}
 	return options.Build(f.name)
 }

@@ -45,11 +45,13 @@ func TailFromFlags() (TailPolicy, error) {
 
 // Recovery is scoped to a single input. A replacement is always the last record.
 type Recovery struct {
-	Format   string
-	Policy   TailPolicy
-	Builder  []gowarc.WarcRecordOption
-	Repair   bool
-	Salvaged bool
+	Format          string
+	Policy          TailPolicy
+	Builder         []gowarc.WarcRecordOption
+	Repair          bool
+	PreserveVersion bool
+	Salvaged        bool
+	DeferFallback   bool
 }
 
 type recoveryFinding struct {
@@ -87,6 +89,9 @@ func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, e
 	report := func(finding error) {
 		if gap, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
 			result.AddError(&recoveryFinding{error: finding, skipped: gap.Count})
+		} else if r.DeferFallback {
+			// Classify raw block findings after record selection.
+			return
 		} else if r.Repair {
 			result.AddError(finding)
 		} else {
@@ -118,7 +123,11 @@ func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, e
 			result.AddError(&recoveryFinding{error: diagnostic("drop"), action: Drop, skipped: rec.Size})
 			return nil, nil
 		case Salvage:
-			wr, err := rebuild(rec.WarcRecord, tail, r.Builder)
+			opts := r.Builder
+			if r.PreserveVersion && rec.WarcRecord != nil {
+				opts = append(slices.Clip(opts), gowarc.WithVersion(rec.WarcRecord.Version()))
+			}
+			wr, err := rebuild(rec.WarcRecord, tail, opts)
 			if err != nil {
 				return nil, errors.Join(diagnostic("reject"), err)
 			}

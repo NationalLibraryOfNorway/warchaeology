@@ -106,15 +106,17 @@ The first audit exits nonzero and names the missing June ID in a `directly-dangl
 
 Some older writers included HTTP chunk framing in the payload digest. For example,
 a response storing the entity `hello` in one chunk could have a digest covering
-the chunk size, delimiters, and terminator as well as those five bytes. Gowarc v4
+the chunk size, delimiters, and terminator as well as those five bytes. Gowarc v6
 computes the payload digest over the five entity bytes.
 
-For a standalone full capture, `warc repair` can recalculate the
-digest from its stored body. For deduplicated WARCs, supply the directory
+For a standalone full capture, `warc repair --only=legacy-chunked-digest`
+corrects verified historical labels and preserves unrelated mismatches.
+Unresolved mismatches give exit status 1.
+See the [migration workflow](upgrading.md#migrate-historical-chunked-digests). For deduplicated WARCs, supply the directory
 containing the full donor and its revisits together:
 
 ```sh
-warc recover surviving/ --output-dir recovered/ --report recovery.json
+warc recover surviving/ --output-dir recovered/ --verify-payloads --report recovery.json
 ```
 
 A `legacy-chunked-digest` finding means the old label matched the stored HTTP

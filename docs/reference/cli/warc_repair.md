@@ -7,7 +7,15 @@ Correct records using their own bytes
 
 ### Synopsis
 
-Write corrected records to the output directory. Input defects can still be reported even when the corrected record is written.
+Preserve each record's WARC version by default. Verified corrections are warnings.
+By default repair replaces mismatched digests and fails on unresolved findings.
+Use --only=legacy-chunked-digest to correct verified historical labels alone.
+With --only, dependent lengths and digests are maintained automatically.
+A valid zero-padded length is preserved. Ambiguous boundaries cannot be repaired.
+Unresolved validation errors cause exit 1 even outside the selection.
+Preservable malformed HTTP requests are retained with a warning unless they block a requested repair.
+Validate the output before deduplication.
+Use recover for linked donors and revisits.
 
 ```
 warc repair FILE/DIR ... [flags]
@@ -36,7 +44,7 @@ warc repair FILE/DIR ... [flags]
   -C, --concurrent-writers int           maximum number of WARC files written concurrently.
                                          This may create at least this many output files even with a single input file. (default 16)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
-      --default-date string              fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-11-26")
+      --default-date string              fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-21")
       --file-size string                 maximum size of each WARC output file (default "1GB")
       --flush[=true|false]               sync each WARC file to disk after every record
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
@@ -64,6 +72,7 @@ warc repair FILE/DIR ... [flags]
   -o, --offset int                       start processing at this byte offset in the input file (default: 0)
       --one-to-one[=true|false]          write each input file to exactly one output file.
                                          Equivalent to: --concurrent-writers=1 --file-size=0 --name-generator=identity
+      --only stringArray                 limit repairs to comma-separated categories (repeatable): legacy-chunked-digest, incorrect-digests, missing-digests, syntax, content-length, missing-record-id, warc-fields
       --open-input-file-hook string      command to run before opening each input file; the command receives these environment variables:
                                              WARC_COMMAND contains the subcommand name
                                              WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
@@ -87,7 +96,7 @@ warc repair FILE/DIR ... [flags]
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz])
   -s, --symlinks[=true|false]            follow symbolic links while walking
       --tmp-dir string                   directory used for temporary files (default "/tmp")
-      --warc-version string              WARC version used for generated files (default "1.1")
+      --warc-version string              preserve each record's WARC version or force 1.0 or 1.1 (default "preserve")
 ```
 
 ### Options inherited from parent commands

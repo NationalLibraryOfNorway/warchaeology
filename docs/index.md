@@ -13,7 +13,7 @@ The executable is named `warc`.
 | `warc validate` | Do these WARC files pass record validation? | Reports validation findings. |
 | `warc audit` | Do revisits in my collection resolve? | Checks references. Use [`--verify-payloads`](./guides/dedup-audit.md#verify-payloads) to check donor bytes or `--originals` to compare original captures. |
 | `warc convert warc` | How do I rewrite WARCs with different output settings? | Writes converted WARCs, for example with different compression. |
-| `warc repair` | Can I correct a record using its own bytes? | Writes repaired records to an output directory. |
+| `warc repair` | Can I correct a record using its own bytes? | Writes repaired records. [Selective repair](./guides/upgrading.md#selective-repair) leaves unselected defects in place and fails on unresolved errors. |
 | `warc recover` | Can I restore consistency across donors and revisits? | Uses the collection and any supplied originals or backups to stage, verify, and publish a recovered collection. |
 | `warc dedup` | Which captures can safely become revisits? | Writes deduplicated WARCs. Optional `--add-missing-digests` calculates absent labels during the same pass. |
 | `warc redupe --audit` | What would this rewrite produce under my chosen interval and settings? | Reports references and dependencies by period. Add `--verify-payloads` for verified rewrite counts. |

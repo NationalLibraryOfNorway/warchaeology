@@ -1195,15 +1195,21 @@ func TestRepairedConversionResumes(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			out := t.TempDir()
 			args := append(strings.Fields(command), "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc")
-			if err := executeCaptureCommand(t, args...); err == nil {
-				t.Fatal("expected repair diagnostics")
+			// Both modes report the short separator. Deprecated conversion
+			// also reports four original digest mismatches.
+			want := "completed with 1 error"
+			if command != "repair" {
+				want = "completed with 5 errors"
+			}
+			if err := executeCaptureCommand(t, args...); err == nil || (command == "repair" && !strings.Contains(err.Error(), "invalid end of record marker")) {
+				t.Fatalf("first run: %v", err)
 			}
 			path := filepath.Join(out, "convert.warc")
 			before, err := os.Stat(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "5 errors") {
+			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("cached diagnostics: %v", err)
 			}
 			after, err := os.Stat(path)

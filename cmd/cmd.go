@@ -97,11 +97,19 @@ func loadConfig(flags *pflag.FlagSet) error {
 	viper.SetEnvPrefix("WARC")
 	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	viper.AutomaticEnv()
-	err := viper.BindPFlags(flags)
-	if err != nil {
+	if err := viper.BindPFlag("config", flags.Lookup("config")); err != nil {
 		return err
 	}
+	if err := loadConfigFile(); err != nil {
+		return err
+	}
+	if err := flag.CheckNullSelection(flags); err != nil {
+		return err
+	}
+	return viper.BindPFlags(flags)
+}
 
+func loadConfigFile() error {
 	if viper.IsSet("config") {
 		// Read config file specified by 'config' flag
 		viper.SetConfigFile(viper.GetString("config"))
