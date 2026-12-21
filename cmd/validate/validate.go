@@ -105,6 +105,7 @@ func (f ValidateFlags) AddFlags(cmd *cobra.Command) {
 	f.FilterFlags.AddFlags(cmd)
 	f.IndexFlags.AddFlags(cmd)
 	f.WarcRecordOptionFlags.AddFlags(cmd)
+	f.WarcRecordOptionFlags.AddLegacyFlag(cmd, "warn instead of failing for verified chunked HTTP digests that include framing")
 	f.InputHookFlags.AddFlags(cmd)
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
@@ -123,6 +124,10 @@ func (f ValidateFlags) HashFunction() string {
 }
 
 func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
+	legacy, err := f.WarcRecordOptionFlags.LegacyMode()
+	if err != nil {
+		return nil, err
+	}
 	filter, err := f.FilterFlags.ToFilter()
 	if err != nil {
 		return nil, fmt.Errorf("failed to create filter: %w", err)
@@ -152,7 +157,7 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 		force:              f.WarcIteratorFlags.Force(),
 		sequentialGzip:     f.WarcIteratorFlags.SequentialGzip(),
 		offset:             f.WarcIteratorFlags.Offset(),
-		warcRecordOptions:  f.WarcRecordOptionFlags.FullReadOptions(),
+		warcRecordOptions:  append(f.WarcRecordOptionFlags.FullReadOptions(), gowarc.WithLegacyChunkedDigest(legacy)),
 		openInputFileHook:  openInputFileHook,
 		closeInputFileHook: closeInputFileHook,
 	}
@@ -168,7 +173,7 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 			return nil, fmt.Errorf("failed to create file index: %w", err)
 		}
 		profile, err := json.Marshal(validationProfile{
-			ReadProfile:    f.WarcRecordOptionFlags.ReadProfile(),
+			ReadProfile:    fmt.Sprintf("%s;legacy=%t", f.WarcRecordOptionFlags.ReadProfile(), legacy),
 			SequentialGzip: o.sequentialGzip,
 			Force:          o.force,
 			RecordNumber:   o.recordNum,
@@ -261,7 +266,7 @@ func (o *ValidateOptions) Run() (runErr error) {
 		stats := stat.NewStats()
 		var incomplete int
 		defer func() {
-			slog.Info("Total", "files", stats.Files, "errors", stats.Errors, "records", stats.Records, "incomplete", incomplete)
+			slog.Info("Total", "files", stats.Files, "errors", stats.Errors, "records", stats.Records, "incomplete", incomplete, "legacyChunkedDigests", stats.Legacy)
 		}()
 
 		for item := range results {
@@ -285,7 +290,7 @@ func (o *ValidateOptions) Run() (runErr error) {
 					slog.Error("Validation error", "error", err.Error())
 				}
 			}
-			slog.Info(message, "errors", result.ErrorCount(), "records", result.Records())
+			slog.Info(message, "errors", result.ErrorCount(), "records", result.Records(), "legacyChunkedDigests", result.Legacy())
 			stats.Merge(result)
 		}
 		if stats.Errors > 0 && processingErr == nil {
@@ -355,7 +360,14 @@ func (o *ValidateOptions) handleFile(ctx context.Context, fs afero.Fs, path stri
 		}
 
 		result.IncrRecords()
-		warc.ReportValidation(record, result.AddError)
+		warc.ReportValidation(record, func(issue error) {
+			if legacy, ok := errors.AsType[*gowarc.LegacyChunkedDigestError](issue); ok {
+				result.IncrLegacy()
+				slog.Warn("Legacy chunked payload digest", "path", path, "offset", record.Offset, "error", legacy)
+				return
+			}
+			result.AddError(issue)
+		})
 		if err := record.Close(); err != nil {
 			return result, err
 		}

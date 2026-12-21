@@ -102,3 +102,19 @@ func (f WarcRecordOptionFlags) recordOptions(parseBlocks bool) []gowarc.WarcReco
 	}
 	return options
 }
+
+const LegacyChunkedDigest = "legacy-chunked-digest"
+
+func (f WarcRecordOptionFlags) AddLegacyFlag(cmd *cobra.Command, help string) {
+	cmd.Flags().Bool(LegacyChunkedDigest, false, help)
+	cmd.MarkFlagsMutuallyExclusive(LegacyChunkedDigest, StrictValidation)
+	cmd.MarkFlagsMutuallyExclusive(LegacyChunkedDigest, LenientValidation)
+}
+
+func (f WarcRecordOptionFlags) LegacyMode() (bool, error) {
+	enabled := viper.GetBool(LegacyChunkedDigest)
+	if enabled && (f.StrictValidation() || f.LenientValidation()) {
+		return false, fmt.Errorf("--%s cannot be combined with --strict or --lenient", LegacyChunkedDigest)
+	}
+	return enabled, nil
+}
