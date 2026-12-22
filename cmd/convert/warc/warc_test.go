@@ -98,9 +98,9 @@ func TestRepairWarcFile(t *testing.T) {
 	}{
 		{
 			name: testFiles["convert"],
-			// Two digest mismatches per record. The v5 full reader accepts
+			// Two digest mismatches per record. The v6.1 reader also reports
 			// the single CRLF after the first declared block.
-			wantNrErrors: 4,
+			wantNrErrors: 5,
 		},
 	}
 

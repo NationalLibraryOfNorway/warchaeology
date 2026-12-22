@@ -12,7 +12,7 @@ require (
 	github.com/jlaffaye/ftp v0.2.4
 	github.com/julienschmidt/httprouter v1.3.0
 	github.com/klauspost/compress v1.21.0
-	github.com/nationallibraryofnorway/gowarc/v6 v6.0.0
+	github.com/nationallibraryofnorway/gowarc/v6 v6.1.0
 	github.com/nationallibraryofnorway/whatwg-url v0.9.1
 	github.com/spf13/afero v1.16.1
 	github.com/spf13/cobra v1.10.2

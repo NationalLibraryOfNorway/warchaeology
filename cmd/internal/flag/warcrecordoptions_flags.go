@@ -61,7 +61,7 @@ func (f WarcRecordOptionFlags) ToWarcRecordOptions() []gowarc.WarcRecordOption {
 
 // ReadProfile identifies the parser and validation rules used for a retained scan.
 func (f WarcRecordOptionFlags) ReadProfile() string {
-	return fmt.Sprintf("gowarc=5.1;strict=%t;lenient=%t;lax-host-parsing=%t", f.StrictValidation(), f.LenientValidation(), f.LaxHostParsing())
+	return fmt.Sprintf("gowarc=6.1;strict=%t;lenient=%t;lax-host-parsing=%t", f.StrictValidation(), f.LenientValidation(), f.LaxHostParsing())
 }
 
 // FullReadOptions retains complete blocks on embedded parse failures.

@@ -210,8 +210,8 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 
 	addMissing := f.RepairFlags.Repair() || viper.GetBool("add-missing-digests")
 	if addMissing {
-		// gowarc uses the block digest to fill both resource headers and can
-		// overwrite an existing payload label. Preserve it for verification.
+		// Dedup verifies existing labels before adding missing digests.
+		// Keep both operations under its own eligibility checks.
 		warcRecordOptions = append(warcRecordOptions, gowarc.WithAddMissingDigest(false), gowarc.WithFixDigest(false))
 	}
 

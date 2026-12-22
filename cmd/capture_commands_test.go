@@ -1203,7 +1203,7 @@ func TestRepairedConversionResumes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "4 errors") {
+			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "5 errors") {
 				t.Fatalf("cached diagnostics: %v", err)
 			}
 			after, err := os.Stat(path)
