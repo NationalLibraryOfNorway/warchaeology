@@ -10,6 +10,7 @@ import (
 	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
@@ -26,6 +27,20 @@ const (
 	LaxHostParsing     = "lax-host-parsing"
 	LaxHostParsingHelp = `allow lenient host parsing in URL parsing`
 )
+
+// ValidateReadOptions checks effective values, including config and environment
+// overrides. Only apply rules for options the current command supports.
+func ValidateReadOptions(flags *pflag.FlagSet) error {
+	var record WarcRecordOptionFlags
+	if flags.Lookup(StrictValidation) != nil && record.StrictValidation() && record.LenientValidation() {
+		return fmt.Errorf("--%s and --%s are mutually exclusive", StrictValidation, LenientValidation)
+	}
+	var iterator WarcIteratorFlags
+	if flags.Lookup(SequentialGzip) != nil && iterator.SequentialGzip() && iterator.Offset() != 0 {
+		return fmt.Errorf("--%s is incompatible with a nonzero --%s", SequentialGzip, Offset)
+	}
+	return nil
+}
 
 type WarcRecordOptionFlags struct {
 }

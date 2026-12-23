@@ -46,6 +46,16 @@ func (a *Application) Execute() (err error) {
 	return a.Root.Execute()
 }
 
+func (a *Application) initialize(cmd *cobra.Command, _ []string) error {
+	if err := loadConfig(cmd.Flags()); err != nil {
+		return err
+	}
+	if err := flag.ValidateReadOptions(cmd.Flags()); err != nil {
+		return err
+	}
+	return a.initLogger(cmd.ErrOrStderr())
+}
+
 func (a *Application) initLogger(out io.Writer) error {
 	if path := flag.LogFileName(); path != "-" {
 		file, err := os.Create(path)

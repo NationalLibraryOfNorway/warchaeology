@@ -179,3 +179,56 @@ func TestApplicationCleanupAfterInitialization(t *testing.T) {
 		})
 	}
 }
+
+func TestApplicationReadOptions(t *testing.T) {
+	const modes = "strict: true\nlenient: true\n"
+	const offsets = "sequential-gzip: true\noffset: 1\n"
+	for _, tc := range []struct {
+		name, config string
+		env          map[string]string
+		args         []string
+		wantErr      string
+	}{
+		{"configured modes", modes, nil, nil, "mutually exclusive"},
+		{"environment modes", "", map[string]string{"WARC_STRICT": "true", "WARC_LENIENT": "true"}, nil, "mutually exclusive"},
+		{"configured offset", offsets, nil, nil, "nonzero --offset"},
+		{"mixed offset", "offset: 1\n", map[string]string{"WARC_SEQUENTIAL_GZIP": "true"}, nil, "nonzero --offset"},
+		{"override mode", modes, map[string]string{"WARC_STRICT": "true"}, []string{"--strict=false"}, ""},
+		{"override offset", offsets, map[string]string{"WARC_OFFSET": "2"}, []string{"--offset=0"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, key := range []string{"WARC_STRICT", "WARC_LENIENT", "WARC_SEQUENTIAL_GZIP", "WARC_OFFSET"} {
+				t.Setenv(key, tc.env[key])
+			}
+			dir := t.TempDir()
+			config, path := filepath.Join(dir, "config.yaml"), filepath.Join(dir, "validate.log")
+			if err := os.WriteFile(config, []byte(tc.config), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"validate", "../testdata/warc/single-record.warc", "--config", config, "--log-file", path}
+			err := executeCaptureCommand(t, append(args, tc.args...)...)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("want %q, got %v", tc.wantErr, err)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("invalid options opened the log: %v", err)
+			}
+		})
+	}
+}
+
+func TestApplicationIgnoresUnrelatedReadOptions(t *testing.T) {
+	t.Setenv("WARC_STRICT", "true")
+	t.Setenv("WARC_LENIENT", "true")
+	t.Setenv("WARC_SEQUENTIAL_GZIP", "true")
+	t.Setenv("WARC_OFFSET", "1")
+	if err := executeCaptureCommand(t, "version"); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -38,20 +38,7 @@ func (a *Application) newRootCommand() *cobra.Command {
 Use convert warc to rewrite with different output settings, repair to correct individual records,
 and recover to stage and verify a recovered collection. Dedup writes eligible captures as revisits.
 Redupe builds independently replayable periods. Preview with redupe --audit and retain work with --index-dir.`,
-		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
-			err := loadConfig(cmd.Flags())
-			if err != nil {
-				return err
-			}
-			// Cobra checks explicit flags. Check effective values from config and environment too.
-			if cmd.Flags().Lookup(flag.StrictValidation) != nil && viper.GetBool(flag.StrictValidation) && viper.GetBool(flag.LenientValidation) {
-				return fmt.Errorf("--strict and --lenient are mutually exclusive")
-			}
-			if cmd.Flags().Lookup(flag.SequentialGzip) != nil && viper.GetBool(flag.SequentialGzip) && viper.GetInt64(flag.Offset) != 0 {
-				return fmt.Errorf("--sequential-gzip is incompatible with a nonzero --offset")
-			}
-			return a.initLogger(cmd.ErrOrStderr())
-		},
+		PersistentPreRunE: a.initialize,
 	}
 
 	// Add flags
