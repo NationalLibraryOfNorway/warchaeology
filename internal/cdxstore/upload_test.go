@@ -126,12 +126,18 @@ func TestUploadLifecycle(t *testing.T) {
 	if e != nil || stats.Captures != int64(1) {
 		t.Fatalf("%v %v", stats, e)
 	}
+	checkBackupRestore(t, d)
+}
+
+func checkBackupRestore(t *testing.T, d *DB) {
+	t.Helper()
+	ctx := t.Context()
 	var backup bytes.Buffer
-	if e = d.Backup(ctx, &backup); e != nil {
+	if e := d.Backup(ctx, &backup); e != nil {
 		t.Fatal(e)
 	}
 	path := t.TempDir() + "/restored"
-	if e = Restore(ctx, path, &backup); e != nil {
+	if e := Restore(ctx, path, &backup); e != nil {
 		t.Fatal(e)
 	}
 	restored, e := Open(ctx, Options{Format: "badger", Dir: path})
@@ -660,5 +666,12 @@ func TestUploadNearRowLimitWithTrailingSlashHint(t *testing.T) {
 	result, err := db.Upload(t.Context(), strings.NewReader(row), UploadOptions{})
 	if err != nil || result.Accepted != 1 {
 		t.Fatalf("upload accepted %d rows, error %v", result.Accepted, err)
+	}
+}
+
+func TestCaptureStoreMappingSizes(t *testing.T) {
+	opts := openTestDB(t).kv.(*badgerKV).db.Opts()
+	if opts.MemTableSize != 32<<20 || opts.ValueLogFileSize != 64<<20 {
+		t.Fatalf("capture store overrides lost: memtable=%d value log=%d", opts.MemTableSize, opts.ValueLogFileSize)
 	}
 }
