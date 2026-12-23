@@ -111,7 +111,7 @@ func TestZipnumSubcommands(t *testing.T) {
 		{[]string{"repartition", merged, "--lines", "2", "--blocks", "2"}, repartitioned, 3},
 	} {
 		viper.Reset()
-		app := NewApplication()
+		app := newTestApplication()
 		app.Root.SetOut(io.Discard)
 		app.Root.SetErr(io.Discard)
 		args := append([]string{"zipnum"}, tt.args...)
@@ -168,7 +168,7 @@ func TestCaptureCommandValidation(t *testing.T) {
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
-			app := NewApplication()
+			app := newTestApplication()
 			app.Root.SetOut(io.Discard)
 			app.Root.SetErr(io.Discard)
 			app.Root.SetArgs(tt.args)
@@ -202,7 +202,7 @@ func executeCaptureCommand(t *testing.T, args ...string) error {
 	t.Helper()
 	viper.Reset()
 	t.Cleanup(viper.Reset)
-	app := NewApplication()
+	app := newTestApplication()
 	app.Root.SetOut(io.Discard)
 	app.Root.SetErr(io.Discard)
 	app.Root.SetArgs(args)
@@ -1641,7 +1641,7 @@ func TestWACZStagingDuplicates(t *testing.T) {
 	}
 	var unsorted bytes.Buffer
 	viper.Reset()
-	app := NewApplication()
+	app := newTestApplication()
 	app.Root.SetOut(&unsorted)
 	app.Root.SetArgs([]string{"index", file})
 	if err := app.Execute(); err != nil {
@@ -1955,7 +1955,7 @@ func TestDedupMissingDigestModes(t *testing.T) {
 			}
 			viper.Reset()
 			t.Cleanup(viper.Reset)
-			app := NewApplication()
+			app := newTestApplication()
 			var diagnostics bytes.Buffer
 			app.Root.SetErr(&diagnostics)
 			app.Root.SetArgs(args)

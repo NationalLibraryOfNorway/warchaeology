@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	cmdversion "github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -30,9 +31,13 @@ type Application struct {
 }
 
 // NewApplication builds the command tree without opening any files.
-func NewApplication() *Application {
+func NewApplication(version, commit, date string) *Application {
+	cmdversion.Set(version, commit, date)
+
 	app := &Application{}
 	app.Root = newRootCommand(app.initialize)
+	app.Root.Version = version
+	app.Root.SetVersionTemplate(`{{printf "%s\n" .Version}}`)
 	return app
 }
 

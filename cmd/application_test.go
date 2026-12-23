@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -23,7 +24,7 @@ func TestLoggerCommandLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "repair.log")
 	previous, writer, flags := slog.Default(), log.Writer(), log.Flags()
-	app := NewApplication()
+	app := newTestApplication()
 	root := app.Root
 	root.SilenceErrors, root.SilenceUsage = true, true
 	valid := "../testdata/warc/single-record.warc"
@@ -55,7 +56,7 @@ func TestLoggerCommandLifecycle(t *testing.T) {
 func TestLoggerBorrowsStderr(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
-	app := NewApplication()
+	app := newTestApplication()
 	previous, writer, flags := slog.Default(), log.Writer(), log.Flags()
 	var stderr trackedLog
 	app.Root.SetErr(&stderr)
@@ -87,7 +88,7 @@ func TestApplicationCloseError(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	runErr, closeErr := errors.New("command failed"), errors.New("close failed")
 	for _, result := range []error{nil, runErr} {
-		app := NewApplication()
+		app := newTestApplication()
 		var diagnostics strings.Builder
 		app.Root.SetErr(&diagnostics)
 		app.Root.SilenceUsage = true
@@ -123,7 +124,7 @@ func TestApplicationEarlyExit(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			viper.Reset()
 			t.Cleanup(viper.Reset)
-			app := NewApplication()
+			app := newTestApplication()
 			app.Root.SilenceUsage, app.Root.SilenceErrors = true, true
 			path := filepath.Join(dir, "test.log")
 			app.Root.SetArgs(append([]string{"validate", "--log-file", path}, tc.args...))
@@ -142,7 +143,7 @@ func TestApplicationCleanupAfterInitialization(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			viper.Reset()
 			t.Cleanup(viper.Reset)
-			app := NewApplication()
+			app := newTestApplication()
 			previous := slog.Default()
 			path := filepath.Join(t.TempDir(), "test.log")
 			failure := errors.New("test failure")
@@ -234,5 +235,25 @@ func TestApplicationIgnoresUnrelatedReadOptions(t *testing.T) {
 	t.Setenv("WARC_OFFSET", "1")
 	if err := executeCaptureCommand(t, "version"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func newTestApplication() *Application {
+	return NewApplication("test", "none", "unknown")
+}
+
+func TestApplicationVersion(t *testing.T) {
+	app := NewApplication("v7.1.2", "abc123", "2026-12-23")
+	var out strings.Builder
+	app.Root.SetOut(&out)
+	app.Root.SetArgs([]string{"--version"})
+	if err := app.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	if got := out.String(); got != "v7.1.2\n" {
+		t.Fatalf("unexpected version %q", got)
+	}
+	if info := version.Version; info.GitCommit != "abc123" || info.BuildDate != "2026-12-23" || version.SoftwareVersion() != "Warchaeology v7.1.2" {
+		t.Fatalf("unexpected build metadata %+v", info)
 	}
 }

@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd"
-	cmdversion "github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
 )
 
 var (
@@ -17,12 +16,7 @@ var (
 )
 
 func main() {
-	app := cmd.NewApplication()
-
-	cmdversion.Set(version, commit, date)
-	app.Root.Version = cmdversion.Version.GitVersion
-	app.Root.SetVersionTemplate(`{{printf "%s\n" .Version}}`)
-
+	app := cmd.NewApplication(version, commit, date)
 	if err := app.Execute(); err != nil {
 		os.Exit(1)
 	}
