@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 )
 

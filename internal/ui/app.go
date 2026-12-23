@@ -14,8 +14,8 @@ import (
 
 	"github.com/awesome-gocui/gocui"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/ui/model"
-	widgets "github.com/nationallibraryofnorway/warchaeology/v7/internal/ui/widget"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/ui/model"
+	widgets "github.com/nationallibraryofnorway/warchaeology/v8/internal/ui/widget"
 )
 
 const (

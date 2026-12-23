@@ -9,7 +9,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd"
 )
 
 var (

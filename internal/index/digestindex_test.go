@@ -8,7 +8,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
 )
 
 func TestDigestIndex_ClaimDonor_FirstInsertThenLookup(t *testing.T) {

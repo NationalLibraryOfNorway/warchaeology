@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/auditcommand"
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/recovery"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/auditcommand"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/recovery"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

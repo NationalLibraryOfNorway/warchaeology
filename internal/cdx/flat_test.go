@@ -8,7 +8,7 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
 	"io"
 	"os"
 	"path/filepath"

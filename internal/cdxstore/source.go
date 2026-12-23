@@ -14,10 +14,10 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/storagecodec"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

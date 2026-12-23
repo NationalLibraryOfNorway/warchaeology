@@ -15,7 +15,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/timestamp"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/storagecodec"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
 )
 
 const uploadLine = `ignored 20200102030405 {"url":"https://example.com/","filename":"a.warc.gz","offset":"0","length":"100","custom":9007199254740993}`

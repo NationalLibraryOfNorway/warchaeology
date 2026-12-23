@@ -11,8 +11,8 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schema"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 

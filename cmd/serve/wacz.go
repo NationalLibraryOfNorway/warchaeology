@@ -13,10 +13,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/archiveapi"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/wacz"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/server/archiveapi"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/wacz"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )

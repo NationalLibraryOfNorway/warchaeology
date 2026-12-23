@@ -4,7 +4,7 @@
 package merge
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/zipnum/internal/command"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/zipnum/internal/command"
 	"github.com/spf13/cobra"
 )
 

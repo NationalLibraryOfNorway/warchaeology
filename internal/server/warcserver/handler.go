@@ -14,12 +14,12 @@ import (
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/api"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/handlers"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/server/api"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/server/handlers"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/timestamp"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 )
 

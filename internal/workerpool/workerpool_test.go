@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/synctest"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/workerpool"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/workerpool"
 	"go.uber.org/goleak"
 )
 

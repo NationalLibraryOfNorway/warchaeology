@@ -14,7 +14,7 @@ import (
 	"sync"
 
 	"github.com/klauspost/compress/gzip"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipfs"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/zipfs"
 	"github.com/spf13/afero"
 )
 

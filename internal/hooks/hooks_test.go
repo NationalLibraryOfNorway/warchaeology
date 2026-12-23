@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testhook"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testhook"
 )
 
 func TestMain(m *testing.M) {

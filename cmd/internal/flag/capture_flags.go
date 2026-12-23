@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

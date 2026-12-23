@@ -19,11 +19,11 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/redupe"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/redupe"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcdigest"
 )
 
 func TestHTTPRevisitFramingAndTrailers(t *testing.T) {

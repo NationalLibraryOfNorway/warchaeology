@@ -18,11 +18,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

@@ -10,9 +10,9 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcdigest"
 )
 
 func (a *Run) assess(ctx context.Context, e *inventory.Entry, originals *Run, checkPayload func(*inventory.Entry, []*inventory.Entry) bool, checkID bool) (Finding, *inventory.Entry, error) {

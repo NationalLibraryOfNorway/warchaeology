@@ -15,8 +15,8 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/stat"
 )
 
 type probeWriter struct {

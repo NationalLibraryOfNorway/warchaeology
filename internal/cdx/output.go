@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/publication"
 	"google.golang.org/protobuf/encoding/protodelim"
 )
 

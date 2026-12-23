@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v8/internal/fs"
 	"github.com/spf13/afero"
 )
 

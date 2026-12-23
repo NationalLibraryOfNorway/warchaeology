@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipnum"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/zipnum"
 )
 
 const replayTestRow = `org,example)/ 20260201000000 {"url":"https://example.org/","filename":"a.warc","offset":0,"length":42}` + "\n"

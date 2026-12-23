@@ -17,10 +17,10 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/workerpool"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/workerpool"
 )
 
 // CheckReferences scans the collection once and writes a reference-only report.

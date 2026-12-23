@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filter"
 )
 
 // NewReader applies CLI scan settings. Exact lookups bypass recovery.

@@ -7,8 +7,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
 	"github.com/spf13/cobra"
 )
 

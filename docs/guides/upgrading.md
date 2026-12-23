@@ -2,7 +2,33 @@
 title: Migration notes
 ---
 
-## Upgrading to v7.1.0
+## Upgrading from v7 to v8.0.0
+
+### Update Go dependencies and callers
+
+Change the import prefix from `github.com/nationallibraryofnorway/warchaeology/v7`
+to `github.com/nationallibraryofnorway/warchaeology/v8`. In `go.mod`, replace
+the v7 requirement with `github.com/nationallibraryofnorway/warchaeology/v8 v8.0.0`
+and run `go mod tidy`.
+
+If you embed the CLI, replace `cmd.NewWarcCommand()` with
+`app := cmd.NewApplication(version, commit, date)`. Configure arguments and
+streams on `app.Root`, then call `app.Execute()` or `app.ExecuteContext(ctx)`
+so the application releases its logging resources on return.
+
+Direct callers of the `cat`, `ls`, `validate`, `dedup` and conversion options
+must now pass a context to `Run(ctx)`. Pass the Cobra command to
+`ToConvertWarcOptions(cmd)` when constructing WARC conversion options.
+
+### Move FTP sources to local storage
+
+Warchaeology no longer reads or retrieves archives over FTP. Download the
+archives first and pass local paths in place of the FTP endpoint and remote
+paths. Remove `--ftp-pool-size` and any `ftp-endpoints` configuration.
+Rebuild capture indexes that reference FTP sources using the local paths
+so replay and retrieval can locate the archives.
+
+Archived `ftp://` target URIs remain valid record data and need no changes.
 
 ### Repair exit status and version preservation
 

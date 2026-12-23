@@ -15,8 +15,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
-	cmdversion "github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
+	cmdversion "github.com/nationallibraryofnorway/warchaeology/v8/internal/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
