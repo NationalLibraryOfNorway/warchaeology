@@ -12,14 +12,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
@@ -208,10 +207,8 @@ to record source-to-output mappings.`,
 			if err = o.Validate(); err != nil {
 				return err
 			}
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-			defer cancel()
 			cmd.SilenceUsage = true
-			return o.Run(ctx)
+			return o.Run(cmd.Context())
 		},
 	}
 	f.AddFlags(cmd)
@@ -392,7 +389,7 @@ func (o *RedupeOptions) open(ctx context.Context) (err error) {
 		return err
 	}
 	// Keep a lock for the whole run, including inventory and publication.
-	o.state, err = badger.Open(badger.DefaultOptions(filepath.Join(o.IndexDir, "run-state")).WithLogger(nil).WithSyncWrites(true))
+	o.state, err = badger.Open(badgeropts.DefaultOptions(filepath.Join(o.IndexDir, "run-state")).WithLogger(nil).WithSyncWrites(true))
 	if err != nil {
 		return err
 	}

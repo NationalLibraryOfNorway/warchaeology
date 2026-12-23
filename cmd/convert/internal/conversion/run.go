@@ -12,11 +12,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
@@ -45,7 +43,7 @@ type RunOptions struct {
 	outputErr   error
 }
 
-func (o RunOptions) Run(paths []string, handle FileHandler) error {
+func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler) error {
 	if o.Index != nil && (!o.Writer.OneToOneWriter || strings.Contains(o.Writer.SubDirPattern, "{")) {
 		// Check before workers can create output and mask a missing prior run.
 		o.outputErr = checkArchiveOutput(o.Writer.OutDir)
@@ -59,7 +57,7 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 			}
 		}
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	finishOutput, err := o.Writer.PrepareOutput(ctx, o.Walker)
 	if err != nil {
@@ -71,6 +69,7 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 	var mu sync.Mutex
 	var processingErr, walkErr error
 	var dropped, salvaged, skippedBytes, failedFiles int64
+	var publicationBlocked bool
 	stats := stat.NewStats()
 	walkErr = o.Walker.WalkInputs(ctx, paths, o.Continue, func(fs afero.Fs, path string) error {
 		return pool.Submit(func() {
@@ -88,6 +87,10 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 				result.AddError(err)
 			}
 			if err != nil || !o.publishable(result) {
+				publicationBlocked = true
+				failedFiles++
+			} else if o.Repair && result.ErrorCount() > 0 {
+				// A preserved record can be written despite a failed repair.
 				failedFiles++
 			}
 			for _, issue := range result.Errors() {
@@ -115,7 +118,7 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 			} else if completed.cached {
 				message = "Skipped already converted file"
 			}
-			slog.Info(message, "path", path, "records", result.Records(), "errors", result.ErrorCount())
+			slog.Info(message, "path", path, "records", result.Records(), "errors", result.ErrorCount(), "repaired", result.Repaired(), "legacyChunkedDigests", result.Legacy())
 			if completed.key != "" {
 				pending[completed.key] = completed
 			}
@@ -125,13 +128,20 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 		cancel()
 	}
 	pool.CloseWait()
-	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors, "dropped", dropped, "salvaged", salvaged, "skippedBytes", skippedBytes, "failedFiles", failedFiles)
+	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors,
+		"dropped", dropped, "salvaged", salvaged, "skippedBytes", skippedBytes, "failedFiles", failedFiles,
+		"repaired", stats.Repaired, "legacyChunkedDigests", stats.Legacy, "repairs", stats.Repairs,
+		"dependentRepairs", stats.DependentRepairs, "unselected", stats.Unselected, "categories", stats.Categories)
 	if stats.Errors > 0 && processingErr == nil {
-		processingErr = fmt.Errorf("conversion completed with %d errors", stats.Errors)
+		if stats.Errors == 1 {
+			processingErr = errors.New("conversion completed with 1 error")
+		} else {
+			processingErr = fmt.Errorf("conversion completed with %d errors", stats.Errors)
+		}
 	}
 	// Repair can publish corrected records while reporting input validation findings.
 	// A failed input can leave partial records in any shared writer.
-	canPublish := walkErr == nil && ctx.Err() == nil && failedFiles == 0 &&
+	canPublish := walkErr == nil && ctx.Err() == nil && !publicationBlocked &&
 		!diskspace.Exhausted(processingErr)
 	if err := errors.Join(walkErr, ctx.Err(), finishOutput(canPublish)); err != nil || !canPublish {
 		return errors.Join(err, processingErr)

@@ -5,9 +5,7 @@
 package command
 
 import (
-	"os/signal"
 	"runtime"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipnum"
@@ -67,9 +65,7 @@ func NewOperationCommand(use, short string, args cobra.PositionalArgs) *cobra.Co
 				return err
 			}
 			cmd.SilenceUsage = true
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-			defer cancel()
-			return o.Run(ctx)
+			return o.Run(cmd.Context())
 		},
 	}
 	flags.AddFlags(cmd)

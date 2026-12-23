@@ -12,7 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/dgraph-io/badger/v4"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/diskspace"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
@@ -31,7 +31,7 @@ type Run struct {
 
 // Open creates an audit run with an open inventory. Call Scan to read the WARCs.
 func Open(dir string) (*Run, error) {
-	records, err := inventory.Open(badger.DefaultOptions(dir).WithLogger(nil), inventory.AuditEvidence)
+	records, err := inventory.Open(badgeropts.DefaultOptions(dir).WithLogger(nil), inventory.AuditEvidence)
 	if err != nil {
 		return nil, err
 	}

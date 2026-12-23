@@ -12,6 +12,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 )
 
 const donorFormat = "dedup-v5-gowarc5"
@@ -25,7 +26,7 @@ type DigestIndex struct {
 func NewDigestIndex(indexDir string, keepIndex bool, newIndex bool) (*DigestIndex, error) {
 	dir := filepath.Join(indexDir, "digest-index")
 
-	db, err := badger.Open(badger.DefaultOptions(dir).WithLoggingLevel(badger.WARNING).WithSyncWrites(true))
+	db, err := badger.Open(badgeropts.DefaultOptions(dir).WithLoggingLevel(badger.WARNING).WithSyncWrites(true))
 	if err != nil {
 		if strings.Contains(err.Error(), "manifest has unsupported version") {
 			return nil, fmt.Errorf("incompatible donor index; reprocess with fresh donor and processed-file indexes and a fresh output directory: %w", err)

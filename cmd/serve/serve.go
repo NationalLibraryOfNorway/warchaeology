@@ -12,10 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/julienschmidt/httprouter"
@@ -57,9 +55,7 @@ func NewCmdServe() *cobra.Command {
 				return err
 			}
 			cmd.SilenceUsage = true
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
-			return o.Run(ctx)
+			return o.Run(cmd.Context())
 		},
 	}
 	flags.AddFlags(cmd)

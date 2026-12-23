@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
@@ -173,7 +171,7 @@ warc cat -n4 -P file1.warc.gz | feh -`,
 				return err
 			}
 			cmd.SilenceUsage = true
-			return o.Run()
+			return o.Run(cmd.Context())
 		},
 	}
 
@@ -206,9 +204,7 @@ func (o *CatOptions) Validate() error {
 
 // Run runs the cat command
 // The caller must close the options after Run returns.
-func (o *CatOptions) Run() error {
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
+func (o *CatOptions) Run(ctx context.Context) error {
 	return o.fileWalker.ProcessInputs(ctx, o.paths, 0, o.continueOnError, o.handleFile)
 }
 

@@ -212,3 +212,16 @@ func TestARCPlainFinalDelimiterOptional(t *testing.T) {
 	}
 	testcheck.Close(t, rec)
 }
+
+func TestArchivedFTPTarget(t *testing.T) {
+	const target = "ftp://example.org/archive.txt"
+	u := &unmarshaler{version: 1}
+	rec, _, _, err := u.Unmarshal(bufio.NewReader(strings.NewReader(target + " 192.0.2.1 20260101000001 text/plain 3\nabc\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, rec)
+	if got := rec.WarcHeader().Get(gowarc.WarcTargetURI); got != target {
+		t.Fatalf("target URI = %q, want %q", got, target)
+	}
+}

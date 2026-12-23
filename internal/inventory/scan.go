@@ -181,7 +181,7 @@ func (s *Store) CheckSources(ctx context.Context) error {
 		if err := source.checkContainer(); err != nil {
 			return err
 		}
-		f, err := filewalker.OpenSource(ctx, source.Locator)
+		f, err := filewalker.OpenSource(source.Locator)
 		if err != nil {
 			return err
 		}

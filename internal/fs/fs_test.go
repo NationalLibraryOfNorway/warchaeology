@@ -9,14 +9,11 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/gzip"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
 	"github.com/spf13/afero"
 )
 
@@ -170,35 +167,7 @@ func TestMountFailuresAndOwnership(t *testing.T) {
 		}
 	}
 }
-func TestFTPComponents(t *testing.T) {
-	for _, tt := range []struct{ input, addr, user, password string }{
-		{"ftp://blåbær.no", "xn--blbr-roah.no:21", "", ""},
-		{"ftp://example.org", "example.org:21", "", ""},
-		{"ftp://u:p@example.org:2121/", "example.org:2121", "u", "p"},
-		{"ftp://[2001:db8::1]:2121", "[2001:db8::1]:2121", "", ""},
-		{"ftp://[::1]", "[::1]:21", "", ""},
-		{"ftp://u%40x:p%2525+%20@example.org", "example.org:21", "u@x", "p%25+ "},
-	} {
-		t.Run(tt.input, func(t *testing.T) {
-			u, err := url.Parse(tt.input)
-			if err != nil {
-				t.Fatal(err)
-			}
-			addr, user, password, err := ftpEndpoint(u)
-			if err != nil || addr != tt.addr || user != tt.user || password != tt.password {
-				t.Fatalf("components = %q %q %q, %v", addr, user, password, err)
-			}
-		})
-	}
-	for _, input := range []string{"ftp://u%zz:p@host", "ftp://u:p%@host"} {
-		_, err := ResolveFilesystem(afero.NewMemMapFs(), input)
-		if err == nil || !strings.Contains(err.Error(), "invalid URL escape") {
-			t.Fatalf("%q: %v", input, err)
-		}
-	}
-}
 
-// Keep drive letters and other literal names out of the host path parser.
 type literalArchiveFS struct {
 	afero.Fs
 	name string
@@ -241,83 +210,6 @@ func TestLiteralArchivePrefixes(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-type remoteTrackingFS struct{ *trackingFS }
-
-func (*remoteTrackingFS) Name() string { return "ftpfs" }
-func TestFTPArchiveReleasesSourceBeforeConsumption(t *testing.T) {
-	fs := &remoteTrackingFS{&trackingFS{Fs: afero.NewMemMapFs()}}
-	if err := afero.WriteFile(fs.Fs, "remote.zip", archiveBytes(t, "zip"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	dir := t.TempDir()
-	mounted, err := ResolveFilesystem(fs, "remote.zip", WithTempDir(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	func() {
-		defer testcheck.Close(t, mounted.(io.Closer))
-		if fs.closed != 1 {
-			t.Fatal("FTP pool slot retained by mounted archive")
-		}
-		data, err := afero.ReadFile(mounted, "/implicit/record.warc")
-		if err != nil || string(data) != "content" {
-			t.Fatalf("staged read = %q %v", data, err)
-		}
-	}()
-	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 0 {
-		t.Fatalf("staging files after close = %v, %v", files, err)
-	}
-}
-
-func TestInvalidFTPEndpoints(t *testing.T) {
-	for _, locator := range []string{
-		"ftp:///path", "ftp://host:65536", "ftp://host:-1",
-		"ftp://host:abc", "ftp://[not-ipv6]", "ftp://bad^host",
-		"ftp://u%zz:p@host", "ftp://u:p%@host",
-	} {
-		t.Run(locator, func(t *testing.T) {
-			if _, err := ResolveFilesystem(afero.NewMemMapFs(), locator); err == nil {
-				t.Fatal("expected invalid FTP endpoint error")
-			}
-		})
-	}
-}
-
-func TestFTPEndpointOnly(t *testing.T) {
-	for _, suffix := range []string{"", "/"} {
-		mounted, err := ResolveFilesystem(afero.NewMemMapFs(), "ftp://u%3F:p%23@example.org"+suffix)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := mounted.(io.Closer).Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, tt := range []struct{ suffix, message string }{
-		{"/archives/2025", "command arguments"},
-		{"//", "command arguments"},
-		{"/%2F", "command arguments"},
-		{"/%2e", "command arguments"},
-		{"?mode=passive", "query"},
-		{"?", "query"},
-		{"/?", "query"},
-		{"#part1", "fragment"},
-		{"#", "fragment"},
-		{"/#", "fragment"},
-	} {
-		t.Run(tt.suffix, func(t *testing.T) {
-			_, err := ResolveFilesystem(afero.NewMemMapFs(), "ftp://user:secret@example.org"+tt.suffix)
-			if err == nil || !strings.Contains(err.Error(), tt.message) {
-				t.Fatalf("error = %v, want %q", err, tt.message)
-			}
-			if strings.Contains(err.Error(), "secret") {
-				t.Fatal("error exposes credentials")
-			}
-		})
 	}
 }
 

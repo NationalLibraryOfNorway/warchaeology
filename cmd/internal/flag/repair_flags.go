@@ -15,19 +15,31 @@ const (
 )
 
 type RepairFlags struct {
-	Always bool
+	standalone bool
+}
+
+func NewRepairFlags(standalone bool) RepairFlags {
+	return RepairFlags{standalone: standalone}
+}
+
+func (r RepairFlags) Standalone() bool {
+	return r.standalone
 }
 
 func (r RepairFlags) AddFlags(cmd *cobra.Command) {
+	if r.standalone {
+		AddOnlyFlag(cmd)
+		return
+	}
 	cmd.Flags().BoolP(Repair, "R", false, RepairHelp)
 }
 
-func (r RepairFlags) Repair() bool {
-	return r.Always || viper.GetBool(Repair)
+func (r RepairFlags) Enabled() bool {
+	return r.standalone || viper.GetBool(Repair)
 }
 
 func (r RepairFlags) ToWarcRecordOptions() []gowarc.WarcRecordOption {
-	if !r.Repair() {
+	if !r.Enabled() {
 		return nil
 	}
 	return []gowarc.WarcRecordOption{

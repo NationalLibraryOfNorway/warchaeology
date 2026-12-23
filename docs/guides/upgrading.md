@@ -2,6 +2,109 @@
 title: Migration notes
 ---
 
+## Upgrading to v7.1.0
+
+### Repair exit status and version preservation
+
+`warc repair` now preserves each source record's WARC version, including
+mixed 1.0 and 1.1 inputs. Use `--warc-version 1.1` for the previous output
+default or `--warc-version 1.0` to force 1.0. Generated records without a
+source default to 1.1. The deprecated `convert warc --repair` retains its
+output version default.
+
+Both repair modes log verified corrections as warnings. Unresolved validation
+errors, skipped bytes, dropped or salvaged records and processing failures
+give exit status 1. Safely processed output may still be published. Keep
+the originals and inspect the logs before promoting the output.
+
+Repair preserves malformed HTTP requests byte for byte and warns when
+the embedded request cannot be parsed. A requested operation that needs
+an unavailable payload digest still fails. Ordinary validation can report
+the retained request as an error. Repair never rewrites an archived URI
+to make it parseable.
+
+### Selective repair
+
+**An unresolved validation error outside the selection still gives exit
+status 1.** It counts toward the input hook's `WARC_ERROR_COUNT`. A
+missing optional digest is allowed. A missing mandatory record ID is an
+error even when only digest repair was requested.
+
+| Category | Action |
+| --- | --- |
+| `legacy-chunked-digest` | Correct only verified historical chunked HTTP payload digests. |
+| `incorrect-digests` | Replace calculable mismatches, including historical labels. |
+| `missing-digests` | Add absent block and applicable payload labels. |
+| `syntax` | Correct supported syntax errors such as missing carriage returns. |
+| `content-length` | Correct lengths when block boundaries are known. |
+| `missing-record-id` | Generate missing WARC record IDs. |
+| `warc-fields` | Repair embedded field line endings when all fields parse safely. |
+
+Repeat `--only` or separate categories with commas. For example,
+`--only=syntax,content-length --only=missing-record-id` selects three
+operations. YAML accepts a list such as `only: [syntax, content-length]`.
+`WARC_ONLY=syntax,content-length` selects the same operations.
+Duplicates and order do not change the selection or checkpoint identity.
+Use fresh indexes and output directories when changing the selection.
+
+Selective repair preserves each WARC version and field order, appending
+generated fields. Serialization can normalize header whitespace, casing,
+folding and line endings. Digest-only operations use the reader's calculated
+hashes and preserve archived HTTP bytes. The reader needs a usable WARC
+length to locate the block. Repair cannot infer ambiguous record boundaries.
+A valid zero-padded length such as `03` for three bytes stays unchanged.
+A short separator between records is a validation error even when both
+records can be read and written safely.
+A block edit also updates affected lengths and existing digests. Logs identify
+the triggering repair and any pre-existing mismatch. The summary counts
+corrected records in `repaired`, verified historical corrections in
+`legacyChunkedDigests`, explicit actions in `repairs`, dependent
+changes in `dependentRepairs` and unrelated findings in `unselected`.
+`categories` includes both explicit and dependent changes.
+
+Selective repair requires `--warc-version preserve` and `--incomplete-tail reject`.
+Omit `--strict`, `--lenient` and `--force`.
+
+### Retained indexes
+
+After upgrading from v7.0, start with fresh indexes and output directories
+for `repair`, `convert warc`, `convert arc` and `dedup`. These commands reject
+checkpoints made with the previous reader settings. Repair also checks the
+repair policy version, selected operations and output WARC version.
+
+Validation uses separate cached results for each reader profile, including
+legacy digest recognition. It rescans inputs when the profile changes.
+WACZ indexing also includes the reader profile in its source fingerprint.
+
+### Migrate historical chunked digests
+
+For original captures without existing revisit links, create empty output
+directories and run the following commands in order. Stop on any nonzero
+exit. Keep the originals and logs.
+
+```sh
+warc validate --legacy-chunked-digest originals/
+warc repair --only=legacy-chunked-digest --one-to-one --output-dir repaired/ originals/
+warc validate repaired/
+warc dedup --output-dir deduplicated/ repaired/
+```
+
+The compatibility option accepts only a verified match against the stored
+chunked HTTP body. Validation warns without changing the input. Repair
+updates the label to cover the transfer-decoded entity, preserving HTTP
+framing and content encoding. It leaves unrelated mismatches unresolved.
+Missing IDs and digests remain absent. Unrestricted repair can replace
+**any** mismatched digest. Recalculating a label cannot establish historical integrity.
+
+Only `validate` accepts `--legacy-chunked-digest`, the YAML setting
+`legacy-chunked-digest: true` or `WARC_LEGACY_CHUNKED_DIGEST=true`.
+For repair use `only: legacy-chunked-digest` or
+`WARC_ONLY=legacy-chunked-digest`. Deduplication requires standard labels.
+
+For previously deduplicated collections, [recover donors and their
+revisits together](dedup-audit.md#recover-historical-chunked-payload-digests).
+A record-level rewrite cannot update references in other files.
+
 ## Upgrading from v6 to v7.0.0
 
 ### Update Go imports
@@ -77,28 +180,13 @@ Malformed TAR input and unsupported entry types now return errors instead of
 being silently accepted or failing through the former adapter's error paths.
 The supported TAR entry types are regular files and directories.
 
-### FTP URLs select endpoints only
+### FTP input removal
 
-Move remote paths out of the URL and into command arguments:
-
-```shell
-# Old form: the URL path was silently ignored.
-warc ls --input-file 'ftp://user:password@example.org/archives/2025'
-
-# New form:
-warc ls --input-file 'ftp://user:password@example.org' --recursive archives/2025
-```
-
-FTP URLs accept an empty path or `/`, both selecting the login directory.
-Other paths, queries, and fragments are rejected. FTP endpoints use
-`net/url` with explicit hostname and port checks, rather than WHATWG browser
-repair. Credentials are decoded exactly once; a literal `+` remains a plus
-sign.
-
-WARC URI validation and derived hostname output retain their WHATWG behavior.
-Stored URI headers are preserved.
-
-See [Archive and FTP inputs](archive-inputs.md) for runnable usage examples.
+Download the archives or mount them locally before running Warchaeology.
+Replace FTP endpoints with [local archive paths](archive-inputs.md) and remove
+`ftp-endpoints` and `ftp-pool-size` from configuration. Reindex previously
+FTP-backed sources from their new locations to restore retrieval. Archived
+`ftp://` target URIs remain readable.
 
 ### Retained deduplication indexes
 

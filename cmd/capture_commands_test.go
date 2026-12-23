@@ -111,12 +111,12 @@ func TestZipnumSubcommands(t *testing.T) {
 		{[]string{"repartition", merged, "--lines", "2", "--blocks", "2"}, repartitioned, 3},
 	} {
 		viper.Reset()
-		command := NewWarcCommand()
-		command.SetOut(io.Discard)
-		command.SetErr(io.Discard)
+		app := newTestApplication()
+		app.Root.SetOut(io.Discard)
+		app.Root.SetErr(io.Discard)
 		args := append([]string{"zipnum"}, tt.args...)
-		command.SetArgs(append(args, "--output-dir", tt.output))
-		if err := command.Execute(); err != nil {
+		app.Root.SetArgs(append(args, "--output-dir", tt.output))
+		if err := app.Execute(); err != nil {
 			t.Fatal(err)
 		}
 		reader, err := zipnum.Open(tt.output)
@@ -168,11 +168,11 @@ func TestCaptureCommandValidation(t *testing.T) {
 			for k, v := range tt.env {
 				t.Setenv(k, v)
 			}
-			command := NewWarcCommand()
-			command.SetOut(io.Discard)
-			command.SetErr(io.Discard)
-			command.SetArgs(tt.args)
-			if err := command.Execute(); err == nil || !strings.Contains(err.Error(), tt.want) {
+			app := newTestApplication()
+			app.Root.SetOut(io.Discard)
+			app.Root.SetErr(io.Discard)
+			app.Root.SetArgs(tt.args)
+			if err := app.Execute(); err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want %q", err, tt.want)
 			}
 		})
@@ -202,11 +202,11 @@ func executeCaptureCommand(t *testing.T, args ...string) error {
 	t.Helper()
 	viper.Reset()
 	t.Cleanup(viper.Reset)
-	command := NewWarcCommand()
-	command.SetOut(io.Discard)
-	command.SetErr(io.Discard)
-	command.SetArgs(args)
-	return command.Execute()
+	app := newTestApplication()
+	app.Root.SetOut(io.Discard)
+	app.Root.SetErr(io.Discard)
+	app.Root.SetArgs(args)
+	return app.Execute()
 }
 
 func TestArchiveOutputsRejectInputAliases(t *testing.T) {
@@ -1195,15 +1195,21 @@ func TestRepairedConversionResumes(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			out := t.TempDir()
 			args := append(strings.Fields(command), "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc")
-			if err := executeCaptureCommand(t, args...); err == nil {
-				t.Fatal("expected repair diagnostics")
+			// Both modes report the short separator. Deprecated conversion
+			// also reports four original digest mismatches.
+			want := "completed with 1 error"
+			if command != "repair" {
+				want = "completed with 5 errors"
+			}
+			if err := executeCaptureCommand(t, args...); err == nil || (command == "repair" && !strings.Contains(err.Error(), "invalid end of record marker")) {
+				t.Fatalf("first run: %v", err)
 			}
 			path := filepath.Join(out, "convert.warc")
 			before, err := os.Stat(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "4 errors") {
+			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), want) {
 				t.Fatalf("cached diagnostics: %v", err)
 			}
 			after, err := os.Stat(path)
@@ -1635,10 +1641,10 @@ func TestWACZStagingDuplicates(t *testing.T) {
 	}
 	var unsorted bytes.Buffer
 	viper.Reset()
-	command := NewWarcCommand()
-	command.SetOut(&unsorted)
-	command.SetArgs([]string{"index", file})
-	if err := command.Execute(); err != nil {
+	app := newTestApplication()
+	app.Root.SetOut(&unsorted)
+	app.Root.SetArgs([]string{"index", file})
+	if err := app.Execute(); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(unsorted.String(), "first") != 257 || strings.Count(unsorted.String(), "second") != 1 {
@@ -1949,16 +1955,20 @@ func TestDedupMissingDigestModes(t *testing.T) {
 			}
 			viper.Reset()
 			t.Cleanup(viper.Reset)
-			command := NewWarcCommand()
+			app := newTestApplication()
 			var diagnostics bytes.Buffer
-			command.SetErr(&diagnostics)
-			command.SetArgs(args)
-			command.SetOut(io.Discard)
-			if err := command.Execute(); err == nil {
+			app.Root.SetErr(&diagnostics)
+			app.Root.SetArgs(args)
+			app.Root.SetOut(io.Discard)
+			if err := app.Execute(); err == nil {
 				t.Fatal("contradictory digest passed")
 			}
 			legacy := mode == "-R" || mode == "both" || mode == "config"
-			if strings.Contains(diagnostics.String(), "deprecated:") != legacy {
+			wantWarnings := 0
+			if legacy {
+				wantWarnings = 1
+			}
+			if strings.Count(diagnostics.String(), "deprecated:") != wantWarnings {
 				t.Fatalf("unexpected diagnostic %s", diagnostics.String())
 			}
 			data, err := os.ReadFile(filepath.Join(out, "source.warc"))
@@ -2648,6 +2658,66 @@ func TestRedupeAnchoredPreviewAndRewrite(t *testing.T) {
 			}
 			if err := executeCaptureCommand(t, args...); err != nil {
 				t.Fatalf("restart: %v", err)
+			}
+		})
+	}
+}
+
+func TestRemovedFTPInput(t *testing.T) {
+	for _, root := range []string{"ftp://user:secret@example.org", "ftp+account://secret@example.org"} {
+		err := executeCaptureCommand(t, "ls", "--input-file", root, "input.warc")
+		if err == nil || !strings.Contains(err.Error(), "unsupported filesystem") || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("unexpected input error: %v", err)
+		}
+	}
+	if err := executeCaptureCommand(t, "ls", "--ftp-pool-size=1"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("expected unknown flag, got %v", err)
+	}
+}
+
+func TestRepairFlagRegistration(t *testing.T) {
+	root := newTestApplication().Root
+	for _, name := range []string{"dedup", "convert warc", "repair"} {
+		command, _, err := root.Find(strings.Fields(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		flags := command.Flags()
+		standalone := name == "repair"
+		if (flags.Lookup("only") != nil) != standalone {
+			t.Errorf("%s: unexpected --only registration", name)
+		}
+		repair := flags.Lookup("repair")
+		if (repair == nil) != standalone || flags.ShorthandLookup("R") != repair {
+			t.Errorf("%s: unexpected --repair/-R registration", name)
+		}
+	}
+}
+
+func TestConversionRepairWarnings(t *testing.T) {
+	for _, tc := range []struct {
+		command  string
+		env      string
+		warnings int
+	}{
+		{"convert warc --repair", "false", 1},
+		{"convert warc", "true", 1},
+		{"convert warc --repair=false", "true", 0},
+		{"repair", "true", 0},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			t.Setenv("WARC_REPAIR", tc.env)
+			app := newTestApplication()
+			var diagnostics bytes.Buffer
+			app.Root.SetErr(&diagnostics)
+			app.Root.SetArgs(append(strings.Fields(tc.command), "--output-dir", t.TempDir(), "--min-disk-free=0", "../testdata/warc/single-record.warc"))
+			if err := app.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(diagnostics.String(), "deprecated:") != tc.warnings {
+				t.Fatalf("unexpected diagnostics %s", diagnostics.String())
 			}
 		})
 	}

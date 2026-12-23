@@ -6,10 +6,8 @@ package recover
 import (
 	"context"
 	"errors"
-	"os/signal"
 	"path/filepath"
 	"runtime"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/auditcommand"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
@@ -123,8 +121,6 @@ func (o RecoverOptions) Run(ctx context.Context) (err error) {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
 	settings := recovery.Options{
 		Root: o.CollectionRoot, Work: workspace.Dir, Destination: o.Destination,
 		Originals: o.Originals, Backups: o.Backups, VerifyPayloads: o.VerifyPayloads, Concurrency: o.Concurrency,

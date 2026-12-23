@@ -13,10 +13,8 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/index/reset"
@@ -64,10 +62,8 @@ func NewCmdIndex() *cobra.Command {
 			if err = o.Validate(); err != nil {
 				return err
 			}
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
 			cmd.SilenceUsage = true
-			return o.Run(ctx)
+			return o.Run(cmd.Context())
 		},
 	}
 	flags.AddFlags(cmd)

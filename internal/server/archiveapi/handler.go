@@ -76,11 +76,7 @@ func New(db *cdxstore.DB, options cdx.HTTPQueryOptions) http.Handler {
 		if !checkContainer(w, info) {
 			return
 		}
-		file, err := filewalker.OpenSource(r.Context(), info.GetPath())
-		if errors.Is(err, archivefs.ErrFTPCredentials) {
-			http.Error(w, archivefs.ErrFTPCredentials.Error(), http.StatusServiceUnavailable)
-			return
-		}
+		file, err := filewalker.OpenSource(info.GetPath())
 		if err != nil {
 			http.Error(w, "archive source unavailable", http.StatusNotFound)
 			return
@@ -111,7 +107,7 @@ func New(db *cdxstore.DB, options cdx.HTTPQueryOptions) http.Handler {
 func checkContainer(w http.ResponseWriter, info cdxstore.ArchiveInfo) bool {
 	current, present, err := filewalker.ContainerVersion(info.GetPath())
 	switch {
-	case errors.Is(err, os.ErrNotExist):
+	case errors.Is(err, os.ErrNotExist), errors.Is(err, archivefs.ErrUnsupportedFilesystem):
 		http.Error(w, "archive source unavailable", http.StatusNotFound)
 	case err != nil:
 		http.Error(w, "archive metadata unavailable", http.StatusInternalServerError)

@@ -6,11 +6,31 @@ package stat
 import (
 	"encoding"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"strings"
 )
 
+// RepairCounts is persisted after the original varint counters.
+type RepairCounts struct {
+	Repairs, DependentRepairs, Unselected int64
+	Categories                            map[string]int64
+}
+
+func (c *RepairCounts) Count(category string, dependent bool) {
+	if dependent {
+		c.DependentRepairs++
+	} else {
+		c.Repairs++
+	}
+	if c.Categories == nil {
+		c.Categories = map[string]int64{}
+	}
+	c.Categories[category]++
+}
+
 type Result interface {
+	RepairCounts() *RepairCounts
 	fmt.Stringer
 	error
 	encoding.BinaryMarshaler
@@ -19,6 +39,10 @@ type Result interface {
 	Name() string
 	IncrRecords()
 	IncrDuplicates()
+	IncrRepaired()
+	IncrLegacy()
+	Repaired() int64
+	Legacy() int64
 	AddError(err error)
 	Records() int64
 	ErrorCount() int64
@@ -28,13 +52,17 @@ type Result interface {
 	Hash() string
 }
 
+func (r *result) RepairCounts() *RepairCounts { return &r.counts }
+
 type result struct {
-	fileName   string
-	records    int64
-	errorCount int64
-	errors     []error
-	duplicates int64
-	hash       string
+	counts           RepairCounts
+	fileName         string
+	records          int64
+	errorCount       int64
+	errors           []error
+	duplicates       int64
+	repaired, legacy int64
+	hash             string
 }
 
 func NewResult(fileName string) Result {
@@ -56,6 +84,11 @@ func (r *result) IncrRecords() {
 func (r *result) IncrDuplicates() {
 	r.duplicates++
 }
+
+func (r *result) IncrRepaired()   { r.repaired++ }
+func (r *result) IncrLegacy()     { r.legacy++ }
+func (r *result) Repaired() int64 { return r.repaired }
+func (r *result) Legacy() int64   { return r.legacy }
 
 func (r *result) AddError(err error) {
 	r.errors = append(r.errors, err)
@@ -109,26 +142,34 @@ func (r *result) Hash() string {
 }
 
 func (r *result) UnmarshalBinary(data []byte) error {
-	var read int
-	v, n := binary.Varint(data[read:])
-	r.records = v
-	read += n
-	v, n = binary.Varint(data[read:])
-	r.duplicates = v
-	read += n
-	v, _ = binary.Varint(data[read:])
-	r.errorCount = v
-
+	// Previous checkpoints have just the first three counters.
+	r.counts = RepairCounts{}
+	r.repaired, r.legacy = 0, 0
+	for i, dst := range []*int64{&r.records, &r.duplicates, &r.errorCount, &r.repaired, &r.legacy} {
+		if i == 3 && len(data) == 0 {
+			return nil
+		}
+		v, n := binary.Varint(data)
+		if n <= 0 {
+			return fmt.Errorf("invalid file stats counter %d", i)
+		}
+		*dst = v
+		data = data[n:]
+	}
+	if len(data) > 0 {
+		return json.Unmarshal(data, &r.counts)
+	}
 	return nil
 }
 
-func (r *result) MarshalBinary() (data []byte, err error) {
-	buf := make([]byte, binary.MaxVarintLen64*3)
-	written := binary.PutVarint(buf, r.records)
-	b := buf[written:]
-	written += binary.PutVarint(b, r.duplicates)
-	b = buf[written:]
-	written += binary.PutVarint(b, r.errorCount)
-
-	return buf[:written], nil
+func (r *result) MarshalBinary() ([]byte, error) {
+	buf := make([]byte, 0, binary.MaxVarintLen64*5)
+	for _, v := range []int64{r.records, r.duplicates, r.errorCount, r.repaired, r.legacy} {
+		buf = binary.AppendVarint(buf, v)
+	}
+	if r.counts.Repairs+r.counts.DependentRepairs+r.counts.Unselected > 0 {
+		extra, err := json.Marshal(r.counts)
+		return append(buf, extra...), err
+	}
+	return buf, nil
 }

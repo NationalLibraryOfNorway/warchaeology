@@ -155,21 +155,26 @@ present. Restore recovers both. Keep the original WARC and WACZ files separately
 
 ### Repair WARC records
 
-`warc repair` writes corrected records and can still report the original input defect.
+By default, `warc repair` attempts every supported correction and fails on
+unresolved errors. [Selective repair](docs/guides/upgrading.md#selective-repair)
+limits changes to the requested categories and their dependent corrections.
+**Unresolved validation errors return exit 1 even outside the selection.**
+Repair warns when it retains an otherwise preservable malformed HTTP request. Run `warc validate`
+on the result. Use `warc recover` for linked donors and revisits.
 
 ```sh
 mkdir -p repaired
-warc repair --output-dir repaired capture.warc.gz
+warc repair --only=legacy-chunked-digest --one-to-one --output-dir repaired originals/
 warc validate --recursive repaired/
 ```
 
-| Problem | Repair behavior |
+| Problem | Unrestricted repair behavior |
 | --- | --- |
 | Missing `WARC-Record-ID` | Generates a record ID |
-| Missing or incorrect WARC `Content-Length` | Sets the length from the readable record block |
+| Incorrect WARC `Content-Length` | Corrects the length when the block boundaries are known |
 | Missing or mismatched block/payload digests | Computes digests from the available bytes, where applicable |
 | Missing HTTP end-of-headers separator | Adds the separator when the HTTP block can be parsed |
-| Syntax errors in `application/warc-fields` blocks | Rewrites the fields recovered by the parser; unparseable fields may be lost |
+| Syntax errors in `application/warc-fields` blocks | Corrects line endings when all fields parse safely |
 
 Repair requires readable records. It cannot recover missing payload bytes,
 reconstruct unreadable gzip data, retrieve missing revisit targets, or repair

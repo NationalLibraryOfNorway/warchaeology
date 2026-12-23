@@ -8,10 +8,12 @@ import (
 )
 
 type Stats struct {
-	Files      int
-	Records    int64
-	Errors     int64
-	Duplicates int64
+	RepairCounts
+	Files            int
+	Records          int64
+	Errors           int64
+	Duplicates       int64
+	Repaired, Legacy int64
 }
 
 func NewStats() *Stats {
@@ -24,6 +26,18 @@ func (s *Stats) String() string {
 
 func (s *Stats) Merge(result Result) {
 	s.Files++
+	c := result.RepairCounts()
+	s.Repairs += c.Repairs
+	s.DependentRepairs += c.DependentRepairs
+	s.Unselected += c.Unselected
+	if len(c.Categories) > 0 && s.Categories == nil {
+		s.Categories = map[string]int64{}
+	}
+	for k, n := range c.Categories {
+		s.Categories[k] += n
+	}
+	s.Repaired += result.Repaired()
+	s.Legacy += result.Legacy()
 	s.Records += result.Records()
 	s.Errors += result.ErrorCount()
 	s.Duplicates += result.Duplicates()

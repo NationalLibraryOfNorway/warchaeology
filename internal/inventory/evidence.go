@@ -63,6 +63,10 @@ func ReadEvidence(ctx context.Context, row *Entry, load loader.FileStorageLoader
 
 func measureRecord(r gowarc.WarcRecord) (*Evidence, error) {
 	ev := &Evidence{Declared: r.WarcHeader().Get(gowarc.WarcPayloadDigest)}
+	if len(r.WarcHeader().GetAll(gowarc.WarcPayloadDigest)) > 1 {
+		ev.Issue = "ambiguous payload digest"
+		return ev, nil
+	}
 	if block, ok := r.Block().(gowarc.ProtocolHeaderBlock); ok && len(block.ProtocolHeaderBytes()) > 0 {
 		ev.Header = HashString(string(block.ProtocolHeaderBytes()))
 	}

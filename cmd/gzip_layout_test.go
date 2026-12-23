@@ -192,7 +192,7 @@ func TestSequentialGzipSelectionStopsBeforeBadTrailer(t *testing.T) {
 
 func TestSequentialGzipScope(t *testing.T) {
 	for _, name := range []string{"index", "dedup", "redupe", "audit", "recover", "serve", "convert arc", "convert nedlib"} {
-		cmd, _, err := NewWarcCommand().Find(strings.Fields(name))
+		cmd, _, err := newTestApplication().Root.Find(strings.Fields(name))
 		if err != nil || cmd.Flags().Lookup("sequential-gzip") != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

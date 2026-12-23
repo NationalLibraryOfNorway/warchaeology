@@ -216,7 +216,7 @@ func (o *RedupeOptions) checkSources(ctx context.Context, used map[uint64]bool) 
 		if err := source.checkContainer(); err != nil {
 			return err
 		}
-		file, err := filewalker.OpenSource(ctx, source.Locator)
+		file, err := filewalker.OpenSource(source.Locator)
 		if err != nil {
 			return err
 		}
@@ -232,10 +232,13 @@ func (o *RedupeOptions) storageRef(row inventory.ReferenceOccurrence) string {
 }
 
 func (source sourceSnapshot) load(ctx context.Context, row inventory.ReferenceOccurrence) (gowarc.WarcRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := source.checkContainer(); err != nil {
 		return nil, err
 	}
-	file, err := filewalker.OpenSource(ctx, source.Locator)
+	file, err := filewalker.OpenSource(source.Locator)
 	if err != nil {
 		return nil, err
 	}

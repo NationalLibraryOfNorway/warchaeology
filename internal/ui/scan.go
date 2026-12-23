@@ -28,13 +28,13 @@ func (a *App) stopScanning() {
 	a.workers.Wait()
 }
 
-func (a *App) onFileSelected(name string, ok bool) {
+func (a *App) onFileSelected(ctx context.Context, name string, ok bool) {
 	a.cancelScan()
 	a.recordsWidget.Clear()
 	if !ok {
 		return
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(ctx)
 	a.loadCancel = cancel
 	path, generation := filepath.Join(a.dir, name), a.generation
 	a.workers.Go(func() {

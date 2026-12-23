@@ -4,22 +4,27 @@
 package inventory
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
 )
 
-func TestFTPSourceHasNoLocalContainer(t *testing.T) {
+func TestUnsupportedSourceRoot(t *testing.T) {
 	for _, root := range []string{"ftp://archive.example/", "ftp+account://reader@archive.example/"} {
 		locator, err := filewalker.MemberLocator([]string{root}, "/input.warc")
 		if err != nil {
 			t.Fatal(err)
 		}
 		container, err := sourceContainer(locator)
-		if err != nil || container != nil {
+		if !errors.Is(err, archivefs.ErrUnsupportedFilesystem) || container != nil {
 			t.Fatalf("%s: container %v, error %v", root, container, err)
+		}
+		if _, err := filewalker.OpenSource(locator); !errors.Is(err, archivefs.ErrUnsupportedFilesystem) {
+			t.Fatalf("opened unsupported root %s: %v", root, err)
 		}
 	}
 }

@@ -69,18 +69,15 @@ warc redupe SOURCE... [flags]
   -c, --concurrency int                 number of input files to process in parallel (default 1)
   -C, --concurrent-writers int          maximum number of WARC files written concurrently.
                                         This may create at least this many output files even with a single input file. (default 16)
-      --default-date string             fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-11-26")
+      --default-date string             fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-21")
       --file-size string                maximum size of each WARC output file (default "1GB")
       --flush[=true|false]              sync each WARC file to disk after every record
-      --ftp-pool-size int32             size of the FTP connection pool (default 1)
   -h, --help[=true|false]               help for redupe
       --index-dir string                local working directory; retained run state enables safe restart
   -i, --input-file string               input filesystem source; default is the local OS filesystem
                                         Legal values:
                                             /path/to/archive.( tar | tar.gz | tgz | zip | wacz )
                                             zip://LITERAL_PATH, tar://LITERAL_PATH, tgz://LITERAL_PATH (no URL decoding)
-                                            ftp://user:password@host:port (endpoint only; optional trailing /)
-                                        FTP paths belong in command arguments; URL queries and fragments are not supported.
 
       --interval string                 ISO 8601 period (PnYnMnDTnHnMnS or PnW) or year, month, day (default "year")
       --manifest[=true|false]           write a source-to-output manifest for each published period

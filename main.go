@@ -4,10 +4,12 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd"
-	cmdversion "github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
 )
 
 var (
@@ -17,13 +19,14 @@ var (
 )
 
 func main() {
-	cmd := cmd.NewWarcCommand()
-
-	cmdversion.Set(version, commit, date)
-	cmd.Version = cmdversion.Version.GitVersion
-	cmd.SetVersionTemplate(`{{printf "%s\n" .Version}}`)
-
-	if err := cmd.Execute(); err != nil {
+	if err := run(); err != nil {
 		os.Exit(1)
 	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	return cmd.NewApplication(version, commit, date).ExecuteContext(ctx)
 }

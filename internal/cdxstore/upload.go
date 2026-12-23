@@ -17,6 +17,7 @@ import (
 	"uuid"
 
 	"github.com/dgraph-io/badger/v4"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/storagecodec"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
@@ -103,7 +104,7 @@ func (d *DB) upload(ctx context.Context, o UploadOptions, readInput func(func(io
 	defer func() { err = errors.Join(err, d.removeUploadStage(context.WithoutCancel(ctx), name)) }()
 	// Keep large URL hints, dictionary entries and capture values in the value log
 	// so a single accepted row fits in a staging transaction.
-	stage, err := badger.Open(badger.DefaultOptions(dir).WithLogger(nil).WithSyncWrites(false).WithMemTableSize(16 << 20).WithValueThreshold(32 << 10).WithBlockCacheSize(8 << 20).WithValueLogFileSize(16 << 20))
+	stage, err := badger.Open(badgeropts.DefaultOptions(dir).WithLogger(nil).WithSyncWrites(false).WithMemTableSize(16 << 20).WithValueThreshold(32 << 10).WithBlockCacheSize(8 << 20).WithValueLogFileSize(16 << 20))
 	if err != nil {
 		return result, err
 	}
@@ -478,7 +479,7 @@ func RestoreWithFulltext(ctx context.Context, dir string, r io.Reader, textDir s
 			err = errors.Join(err, os.RemoveAll(dir))
 		}
 	}()
-	db, err := badger.Open(badger.DefaultOptions(dir).WithLogger(nil).WithSyncWrites(true))
+	db, err := badger.Open(badgeropts.DefaultOptions(dir).WithLogger(nil).WithSyncWrites(true))
 	if err != nil {
 		return err
 	}

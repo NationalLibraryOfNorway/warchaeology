@@ -1,5 +1,5 @@
 ---
-title: Archive and FTP inputs
+title: Archive inputs
 ---
 
 These examples use shell quoting to keep spaces and punctuation in filenames.
@@ -166,50 +166,6 @@ a file named `archive.zip#backup`; it does not discard `#backup`.
 Plain archive filenames follow the same literal-path rule. Older versions
 interpreted archive prefixes as URLs; replace percent-encoded spaces with actual
 spaces when migrating those commands.
-
-## Read from FTP
-
-An FTP URL selects the server and credentials. Supply directories or filenames
-as positional arguments:
-
-```shell
-warc ls --input-file 'ftp://user:password@example.org:2121' --recursive archives/2025
-warc cat --input-file 'ftp://user:password@example.org' archives/example.warc.gz
-```
-
-The default port is 21. An empty URL path or a trailing `/` selects the account's
-login directory; the slash does not change to the server's root directory.
-
-This form is rejected:
-
-```shell
-warc ls --input-file 'ftp://user:password@example.org/archives/2025'
-```
-
-Move `archives/2025` to the command arguments instead. Queries and fragments,
-including empty `?` and `#` components, are also rejected.
-
-FTP credentials use URL escaping. For example, `user%40example` decodes to
-`user@example`, and `p%23ss+word` decodes to `p#ss+word`. A literal `+` stays
-a plus sign; credentials are decoded once.
-
-## Temporary storage and archive size
-
-Processing a ZIP/WACZ archive stored on FTP requires temporary disk space
-for the downloaded archive:
-
-```shell
-warc ls --input-file 'ftp://user:password@example.org' archives/collection.zip
-```
-
-FTP ZIP/WACZ archives encountered during traversal are downloaded to the system
-temporary directory before their entries
-are processed, releasing the FTP connection for other inputs. The files are
-removed during normal command cleanup.
-
-Local ZIP/WACZ archives remain open until their queued member reads finish. TAR/TGZ archives
-are loaded into memory before processing; their uncompressed contents must fit
-in available memory. `--tmp-dir` does not move TAR/TGZ contents out of RAM.
 
 ## Original URIs and derived hostnames
 

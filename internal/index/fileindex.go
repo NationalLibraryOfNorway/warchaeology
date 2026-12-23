@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/dgraph-io/badger/v4"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
 )
 
@@ -25,7 +26,7 @@ type FileIndex struct {
 func NewFileIndex(indexDir string, keepIndex, newIndex bool) (*FileIndex, error) {
 	dir := filepath.Join(indexDir, "file-index")
 
-	db, err := badger.Open(badger.DefaultOptions(dir).WithLoggingLevel(badger.WARNING))
+	db, err := badger.Open(badgeropts.DefaultOptions(dir).WithLoggingLevel(badger.WARNING))
 	if err != nil {
 		return nil, err
 	}
