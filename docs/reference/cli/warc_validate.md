@@ -21,7 +21,6 @@ warc validate FILE/DIR ... [flags]
   -c, --concurrency int                      number of input files to process in parallel (default 21)
       --continue-on-error[=true|false]       continue processing remaining files and directories after errors
   -f, --force[=true|false]                   scan for the next WARC or gzip signature after unexpected boundary bytes
-      --ftp-pool-size int32                  size of the FTP connection pool (default 1)
   -h, --help[=true|false]                    help for validate
       --id strings                           only process records with these record IDs; repeat the flag or use a comma-separated list
       --index-dir string                     directory used to store index data (default "/home/vscode/.cache/warchaeology/validate")
@@ -29,8 +28,6 @@ warc validate FILE/DIR ... [flags]
                                              Legal values:
                                                  /path/to/archive.( tar | tar.gz | tgz | zip | wacz )
                                                  zip://LITERAL_PATH, tar://LITERAL_PATH, tgz://LITERAL_PATH (no URL decoding)
-                                                 ftp://user:password@host:port (endpoint only; optional trailing /)
-                                             FTP paths belong in command arguments; URL queries and fragments are not supported.
 
   -k, --keep-index[=true|false]              keep index files in --index-dir after the run so later runs can continue from them
       --lax-host-parsing[=true|false]        allow lenient host parsing in URL parsing

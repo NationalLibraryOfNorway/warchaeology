@@ -26,7 +26,6 @@ warc cat -n4 -P file1.warc.gz | feh -
   -z, --compress[=true|false]            compress output (per record)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
-      --ftp-pool-size int32              size of the FTP connection pool (default 1)
   -w, --header[=true|false]              show WARC header
   -h, --help[=true|false]                help for cat
       --id strings                       only process records with these record IDs; repeat the flag or use a comma-separated list
@@ -34,8 +33,6 @@ warc cat -n4 -P file1.warc.gz | feh -
                                          Legal values:
                                              /path/to/archive.( tar | tar.gz | tgz | zip | wacz )
                                              zip://LITERAL_PATH, tar://LITERAL_PATH, tgz://LITERAL_PATH (no URL decoding)
-                                             ftp://user:password@host:port (endpoint only; optional trailing /)
-                                         FTP paths belong in command arguments; URL queries and fragments are not supported.
 
       --lax-host-parsing[=true|false]    allow lenient host parsing in URL parsing
       --lenient[=true|false]             minimize validation for faster, more permissive parsing

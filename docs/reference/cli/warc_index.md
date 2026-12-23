@@ -22,7 +22,6 @@ warc index FILE/DIR... [flags]
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
       --dir-root string                  export filenames relative to this directory
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
-      --ftp-pool-size int32              size of the FTP connection pool (default 1)
       --fulltext[=true|false]            index available text extracts in embedded Bleve
       --fulltext-dir string              Bleve index directory (default: fulltext subdirectory of the index database)
       --fulltext-rebuild[=true|false]    rebuild text search from registered captures
@@ -36,8 +35,6 @@ warc index FILE/DIR... [flags]
                                          Legal values:
                                              /path/to/archive.( tar | tar.gz | tgz | zip | wacz )
                                              zip://LITERAL_PATH, tar://LITERAL_PATH, tgz://LITERAL_PATH (no URL decoding)
-                                             ftp://user:password@host:port (endpoint only; optional trailing /)
-                                         FTP paths belong in command arguments; URL queries and fragments are not supported.
 
       --lax-host-parsing[=true|false]    allow lenient host parsing in URL parsing
       --lenient[=true|false]             minimize validation for faster, more permissive parsing

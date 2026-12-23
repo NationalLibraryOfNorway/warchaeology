@@ -48,7 +48,7 @@ func (f FileStorageLoader) RecordAtExtent(ctx context.Context, storageRef string
 	if err != nil {
 		return nil, err
 	}
-	file, err := filewalker.OpenSource(ctx, filename)
+	file, err := filewalker.OpenSource(filename)
 	if err != nil {
 		return nil, err
 	}

@@ -5,7 +5,6 @@ package filewalker
 
 import (
 	"archive/zip"
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -21,7 +20,7 @@ import (
 	"github.com/spf13/afero"
 )
 
-// Source describes a chain of archive mounts or an FTP endpoint, followed by a
+// Source describes a chain of archive mounts followed by a
 // literal member path. JSON avoids ambiguity when filenames contain ! or #.
 type Source struct {
 	Roots []string `json:"roots,omitempty"`
@@ -62,7 +61,8 @@ func LocalContainer(locator string) (string, error) {
 	if len(src.Roots) == 0 {
 		return "", nil
 	}
-	return localRootPath(src.Roots[0]), nil
+	_, path, err := archivefs.SplitArchivePath(src.Roots[0])
+	return path, err
 }
 
 // ContainerVersion snapshots the outer container, when a local one exists.
@@ -89,19 +89,6 @@ func MemberLocator(roots []string, member string) (string, error) {
 	return string(data), err
 }
 
-func localRootPath(root string) string {
-	scheme, local, ok := strings.Cut(root, "://")
-	if ok {
-		switch strings.ToLower(scheme) {
-		case "ftp", "ftp+account":
-			return ""
-		case "zip", "tar", "tgz":
-			return local
-		}
-	}
-	return root
-}
-
 func SourceLocator(fs afero.Fs, path string) (string, error) {
 	location, err := sourceLocation(fs, path)
 	if err != nil {
@@ -125,19 +112,10 @@ func sourceLocation(fs afero.Fs, path string) (Source, error) {
 		path = zipfs.CanonicalPath(path)
 	}
 	roots = append([]string(nil), roots...)
-	if len(roots) > 0 && strings.HasPrefix(strings.ToLower(roots[0]), "ftp://") {
-		root, err := archivefs.FTPSourceRoot(roots[0])
+	if len(roots) > 0 {
+		prefix, local, err := archivefs.SplitArchivePath(roots[0])
 		if err != nil {
 			return Source{}, err
-		}
-		roots[0] = root
-	} else if len(roots) > 0 && !strings.HasPrefix(roots[0], "ftp+account://") {
-		prefix, local, ok := strings.Cut(roots[0], "://")
-		if !ok {
-			local = roots[0]
-			prefix = ""
-		} else {
-			prefix += "://"
 		}
 		abs, e := filepath.Abs(local)
 		if e != nil {
@@ -148,7 +126,7 @@ func sourceLocation(fs afero.Fs, path string) (Source, error) {
 	return Source{Roots: roots, Path: path}, nil
 }
 
-func OpenSource(ctx context.Context, locator string) (afero.File, error) {
+func OpenSource(locator string) (afero.File, error) {
 	s := Source{Path: locator}
 	if strings.HasPrefix(locator, "{") {
 		if e := json.Unmarshal([]byte(locator), &s); e != nil {
@@ -158,7 +136,7 @@ func OpenSource(ctx context.Context, locator string) (afero.File, error) {
 	var fs = afero.NewOsFs()
 	closers := sourceClosers{}
 	for _, root := range s.Roots {
-		mounted, e := archivefs.ResolveSourceRoot(ctx, fs, root)
+		mounted, e := archivefs.ResolveFilesystem(fs, root)
 		if e != nil {
 			return nil, errors.Join(e, closers.Close())
 		}

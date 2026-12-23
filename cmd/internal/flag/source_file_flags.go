@@ -20,14 +20,9 @@ const (
 Legal values:
 	/path/to/archive.( tar | tar.gz | tgz | zip | wacz )
 	zip://LITERAL_PATH, tar://LITERAL_PATH, tgz://LITERAL_PATH (no URL decoding)
-	ftp://user:password@host:port (endpoint only; optional trailing /)
-FTP paths belong in command arguments; URL queries and fragments are not supported.
 `
 	SrcFileList     = "source-file-list"
 	SrcFileListHelp = `path to a file listing input paths, one per line`
-
-	FtpPoolSize     = "ftp-pool-size"
-	FtpPoolSizeHelp = `size of the FTP connection pool`
 )
 
 type SrcFileListFlags struct {
@@ -41,7 +36,6 @@ func (f SrcFileListFlags) AddFlags(cmd *cobra.Command) {
 	flags := cmd.Flags()
 	flags.StringP(SrcFileSystem, "i", "", SrcFileSystemHelp)
 	flags.String(SrcFileList, "", SrcFileListHelp)
-	flags.Int32(FtpPoolSize, 1, FtpPoolSizeHelp)
 }
 
 func (f SrcFileListFlags) SrcFilesystem() string {
@@ -52,12 +46,8 @@ func (f SrcFileListFlags) SrcFileList() string {
 	return viper.GetString(SrcFileList)
 }
 
-func (f SrcFileListFlags) FtpPoolSize() int32 {
-	return viper.GetInt32(FtpPoolSize)
-}
-
 func (f SrcFileListFlags) ToFs() (afero.Fs, error) {
-	return fs.ResolveFilesystem(afero.NewOsFs(), f.SrcFilesystem(), fs.WithFtpPoolSize(f.FtpPoolSize()), fs.WithTempDir(viper.GetString(TempDir)))
+	return fs.ResolveFilesystem(afero.NewOsFs(), f.SrcFilesystem())
 }
 
 func ReadSrcFileList(name string) ([]string, error) {

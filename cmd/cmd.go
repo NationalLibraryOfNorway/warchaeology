@@ -25,7 +25,6 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/validate"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/version"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/zipnum"
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -51,15 +50,6 @@ Redupe builds independently replayable periods. Preview with redupe --audit and 
 			if cmd.Flags().Lookup(flag.SequentialGzip) != nil && viper.GetBool(flag.SequentialGzip) && viper.GetInt64(flag.Offset) != 0 {
 				return fmt.Errorf("--sequential-gzip is incompatible with a nonzero --offset")
 			}
-			endpoints := viper.GetStringSlice("ftp-endpoints")
-			if input := viper.GetString("input-file"); strings.HasPrefix(strings.ToLower(input), "ftp://") {
-				endpoints = append(endpoints, input)
-			}
-			ctx, err := archivefs.WithFTPEndpoints(cmd.Context(), endpoints)
-			if err != nil {
-				return err
-			}
-			cmd.SetContext(ctx)
 			return a.initLogger(cmd.ErrOrStderr())
 		},
 	}

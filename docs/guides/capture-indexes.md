@@ -216,19 +216,6 @@ previous version, create each collection in the new store, and POST its CDXJ
 to `/collections/{name}/cdx`. Older backups require the previous binary to
 restore and export their contents.
 
-For FTP ingestion, pass the endpoint URL to `--input-file` and the remote
-archive path as a positional argument. Locators retain the normalized host,
-port and an opaque account identifier. Reopening an authenticated source in a
-later command requires a matching URL in the command's configuration file.
-
-```yaml
-ftp-endpoints:
-  - "ftp://reader:password@archive.example:21"
-```
-
-Protect this configuration as a credential file. Changing the password for the
-same endpoint and account does not require reindexing.
-
 For retained deduplication indexes from v5, see the
 [migration notes](upgrading.md#retained-deduplication-indexes).
 

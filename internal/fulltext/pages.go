@@ -44,7 +44,7 @@ func idFor(value string) string {
 // Read page descriptions from each leaf package, retaining exact timestamps.
 // Bounds are explicit: malformed or oversized metadata is reported, not ignored.
 func readPackagePages(ctx context.Context, p cdxstore.PackageInfo, meta *packagePages) (resultErr error) {
-	file, err := filewalker.OpenSource(ctx, p.Locator)
+	file, err := filewalker.OpenSource(p.Locator)
 	if err != nil {
 		return err
 	}

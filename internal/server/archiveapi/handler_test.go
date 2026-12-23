@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
@@ -144,7 +145,7 @@ func TestVirtualArchiveRangeAndCDX(t *testing.T) {
 
 func finishMountedArchive(t *testing.T, db *cdxstore.DB, generation context.Context, locator string) filewalker.FileVersion {
 	t.Helper()
-	member, err := filewalker.OpenSource(t.Context(), locator)
+	member, err := filewalker.OpenSource(locator)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,5 +365,17 @@ func TestArchiveScanLimitCountsUploads(t *testing.T) {
 				t.Fatal(order, w.Body.String())
 			}
 		}
+	}
+}
+
+func TestUnsupportedArchiveRootUnavailable(t *testing.T) {
+	locator, err := filewalker.MemberLocator([]string{"ftp+account://reader@example.org/"}, "input.warc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	info := cdxstore.ArchiveInfo{FileInfo: &schema.FileInfo{Path: locator}}
+	if checkContainer(w, info) || w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "reader") {
+		t.Fatalf("unexpected response: %d %s", w.Code, w.Body)
 	}
 }

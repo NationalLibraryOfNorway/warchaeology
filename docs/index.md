@@ -65,7 +65,7 @@ indexes generated with `warc index` provide URL/time lookup for the yearly WARCs
 ## Getting started
 
 - [Install Warchaeology](./getting-started/installation.md).
-- [Read directory, archive, and FTP inputs](./guides/archive-inputs.md).
+- [Read directory and archive inputs](./guides/archive-inputs.md).
 - [Configure flags, environment variables, and YAML](./guides/configuration.md).
 - [Run hooks around file handling](./guides/hooks.md).
 - [Check migration requirements](./guides/upgrading.md), including index database reindexing.

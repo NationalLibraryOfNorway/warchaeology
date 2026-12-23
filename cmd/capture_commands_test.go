@@ -2658,3 +2658,15 @@ func TestRedupeAnchoredPreviewAndRewrite(t *testing.T) {
 		})
 	}
 }
+
+func TestRemovedFTPInput(t *testing.T) {
+	for _, root := range []string{"ftp://user:secret@example.org", "ftp+account://secret@example.org"} {
+		err := executeCaptureCommand(t, "ls", "--input-file", root, "input.warc")
+		if err == nil || !strings.Contains(err.Error(), "unsupported filesystem") || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("unexpected input error: %v", err)
+		}
+	}
+	if err := executeCaptureCommand(t, "ls", "--ftp-pool-size=1"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
+		t.Fatalf("expected unknown flag, got %v", err)
+	}
+}

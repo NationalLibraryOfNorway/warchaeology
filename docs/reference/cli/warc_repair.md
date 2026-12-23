@@ -48,7 +48,6 @@ warc repair FILE/DIR ... [flags]
       --file-size string                 maximum size of each WARC output file (default "1GB")
       --flush[=true|false]               sync each WARC file to disk after every record
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
-      --ftp-pool-size int32              size of the FTP connection pool (default 1)
   -h, --help[=true|false]                help for repair
       --incomplete-tail string           handle confirmed final truncation (reject, drop, salvage) (default "reject")
       --index-dir string                 directory used to store index data (default "/home/vscode/.cache/warchaeology/repair")
@@ -56,8 +55,6 @@ warc repair FILE/DIR ... [flags]
                                          Legal values:
                                              /path/to/archive.( tar | tar.gz | tgz | zip | wacz )
                                              zip://LITERAL_PATH, tar://LITERAL_PATH, tgz://LITERAL_PATH (no URL decoding)
-                                             ftp://user:password@host:port (endpoint only; optional trailing /)
-                                         FTP paths belong in command arguments; URL queries and fragments are not supported.
 
   -k, --keep-index[=true|false]          keep index files in --index-dir after the run so later runs can continue from them
       --lax-host-parsing[=true|false]    allow lenient host parsing in URL parsing

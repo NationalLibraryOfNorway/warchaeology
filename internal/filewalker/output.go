@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
 	"github.com/spf13/afero"
 )
 
@@ -47,10 +48,11 @@ func (fw *FileWalker) CheckOutputPaths(ctx context.Context, inputs []string, out
 		return nil
 	}
 	if fw.SourceRoot != "" {
-		if root := localRootPath(fw.SourceRoot); root != "" {
-			return check(root)
+		_, root, err := archivefs.SplitArchivePath(fw.SourceRoot)
+		if err != nil {
+			return err
 		}
-		return nil
+		return check(root)
 	}
 	if fw.Fs.Name() != "OsFs" {
 		return nil

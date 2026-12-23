@@ -40,15 +40,12 @@ warc ls FILE/DIR ... [flags]
 
                                          A number after the field letter restricts the field length. By adding a + or - sign before the number the field is padded to have the exact length. + is right aligned and - is left aligned.
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
-      --ftp-pool-size int32              size of the FTP connection pool (default 1)
   -h, --help[=true|false]                help for ls
       --id strings                       only process records with these record IDs; repeat the flag or use a comma-separated list
   -i, --input-file string                input filesystem source; default is the local OS filesystem
                                          Legal values:
                                              /path/to/archive.( tar | tar.gz | tgz | zip | wacz )
                                              zip://LITERAL_PATH, tar://LITERAL_PATH, tgz://LITERAL_PATH (no URL decoding)
-                                             ftp://user:password@host:port (endpoint only; optional trailing /)
-                                         FTP paths belong in command arguments; URL queries and fragments are not supported.
 
       --json[=true|false]                output as JSON lines
       --lax-host-parsing[=true|false]    allow lenient host parsing in URL parsing

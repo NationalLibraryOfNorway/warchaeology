@@ -172,7 +172,7 @@ func (fw *FileWalker) Walk(ctx context.Context, path string, walkFn func(fs afer
 func (fw *FileWalker) walkDir(ctx context.Context, currentFs afero.Fs, root string, dirName string, mounted bool, roots []string, activeLinks map[string]bool, walkFn func(fs afero.Fs, path string, err error) error) error {
 	walkImpl := func(walkFn filepath.WalkFunc) error {
 		// Use the custom walk with path.Join (forward slashes) for virtual
-		// filesystems (zip, tar, ftp) where entry names use forward slashes.
+		// filesystems (zip, tar) where entry names use forward slashes.
 		// Use afero.Walk for OS filesystems to preserve symlink handling
 		// via lstatIfPossible.
 		if currentFs.Name() != "OsFs" {
