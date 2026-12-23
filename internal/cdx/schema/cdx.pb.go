@@ -328,7 +328,7 @@ const file_cdx_proto_rawDesc = "" +
 	"extra_json\x18\x17 \x01(\fR\textraJson\x12\x1e\n" +
 	"\n" +
 	"generation\x18\x18 \x01(\tR\n" +
-	"generationBHZFgithub.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schemab\x06proto3"
+	"generationBHZFgithub.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schemab\x06proto3"
 
 var (
 	file_cdx_proto_rawDescOnce sync.Once

@@ -16,7 +16,7 @@ import (
 	"uuid"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/badgeropts"
 )
 
 const badgerFormat = "badger"

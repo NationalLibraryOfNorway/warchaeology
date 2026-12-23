@@ -7,7 +7,7 @@ package schema;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema";
+option go_package = "github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schema";
 
 message Cdx {
   // uri (required) - The value should be the non-transformed URI used for the

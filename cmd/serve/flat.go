@@ -14,8 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/archiveapi"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/server/archiveapi"
 )
 
 func (o *ServeOptions) runFlat(ctx context.Context) (err error) {

@@ -21,11 +21,11 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/publication"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/version"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcwriterconfig"
 )
 
 type location struct {

@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schema"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 

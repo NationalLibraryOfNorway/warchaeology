@@ -9,8 +9,8 @@ import (
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v8/internal/fs"
 )
 
 func TestUnsupportedSourceRoot(t *testing.T) {

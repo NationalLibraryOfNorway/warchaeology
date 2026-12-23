@@ -4,8 +4,8 @@
 package redupe
 
 import (
-	auditcmd "github.com/nationallibraryofnorway/warchaeology/v7/cmd/audit"
-	recovercmd "github.com/nationallibraryofnorway/warchaeology/v7/cmd/recover"
+	auditcmd "github.com/nationallibraryofnorway/warchaeology/v8/cmd/audit"
+	recovercmd "github.com/nationallibraryofnorway/warchaeology/v8/cmd/recover"
 	"github.com/spf13/cobra"
 )
 

@@ -13,10 +13,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/timestamp"
 )
 
 var ErrArchiveChanged = errors.New("archive source changed; reindex before replay")

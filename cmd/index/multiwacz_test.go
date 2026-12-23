@@ -18,12 +18,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/server/captures"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/server/captures"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
 )
 
 func packageBytes(t *testing.T, entries map[string][]byte) []byte {

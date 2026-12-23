@@ -7,8 +7,8 @@ package command
 import (
 	"runtime"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/zipnum"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/zipnum"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

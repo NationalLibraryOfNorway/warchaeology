@@ -4,8 +4,8 @@
 package redupe
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcwriterconfig"
 )
 
 // RedupeConfiguration contains the effective settings shared by the report and the inventory fingerprint.

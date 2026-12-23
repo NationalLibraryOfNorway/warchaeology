@@ -10,9 +10,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/stat"
 	"github.com/spf13/afero"
 )
 

@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/ui"
+	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

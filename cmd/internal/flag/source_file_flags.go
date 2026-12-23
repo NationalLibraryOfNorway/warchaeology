@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/fs"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/blevesearch/bleve/v2/search"
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/fulltext"
 )
 
 //go:embed assets/*

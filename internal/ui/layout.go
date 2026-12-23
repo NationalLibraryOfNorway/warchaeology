@@ -8,7 +8,7 @@ import (
 	"slices"
 
 	"github.com/awesome-gocui/gocui"
-	widgets "github.com/nationallibraryofnorway/warchaeology/v7/internal/ui/widget"
+	widgets "github.com/nationallibraryofnorway/warchaeology/v8/internal/ui/widget"
 )
 
 const (

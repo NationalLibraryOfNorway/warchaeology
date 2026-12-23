@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
 )
 
 // benchmarkCluster creates fixtures a part at a time to keep setup memory bounded.

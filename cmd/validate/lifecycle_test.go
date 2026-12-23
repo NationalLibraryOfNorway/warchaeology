@@ -8,7 +8,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
 	"github.com/spf13/afero"
 )
 
