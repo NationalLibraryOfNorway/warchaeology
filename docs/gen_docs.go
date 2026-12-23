@@ -41,7 +41,7 @@ func genMdDoc(dir string) {
 		}
 	}
 
-	c := cmd.NewWarcCommand()
+	c := cmd.NewApplication().Root
 	c.DisableAutoGenTag = true
 
 	filePrepender := func(filename string) string {

@@ -5,8 +5,6 @@ package cmd
 
 import (
 	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -33,10 +31,7 @@ import (
 	"github.com/spf13/viper"
 )
 
-// NewWarcCommand returns a new cobra.Command implementing the root command for warc
-func NewWarcCommand() *cobra.Command {
-	var logCloser io.Closer
-
+func (a *Application) newRootCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "warc",
 		Short: "A tool for handling warc files",
@@ -65,13 +60,7 @@ Redupe builds independently replayable periods. Preview with redupe --audit and 
 				return err
 			}
 			cmd.SetContext(ctx)
-			logCloser, err = initLogger(os.Stderr, flag.LogFileName(), flag.LogFormat(), flag.LogLevel())
-			return err
-		},
-		PersistentPostRun: func(cmd *cobra.Command, args []string) {
-			if logCloser != nil {
-				_ = logCloser.Close()
-			}
+			return a.initLogger(cmd.ErrOrStderr())
 		},
 	}
 
@@ -170,49 +159,4 @@ func readConfigFile() error {
 		return err
 	}
 	return nil
-}
-
-func initLogger(out io.WriteCloser, file string, format string, level string) (io.Closer, error) {
-	var err error
-	var w io.WriteCloser
-
-	if file == "-" {
-		w = out
-	} else {
-		w, err = os.Create(file)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	levelVar := new(slog.LevelVar)
-	levelVar.Set(toLogLevel(level))
-
-	opts := &slog.HandlerOptions{Level: levelVar}
-
-	var handler slog.Handler
-	if format == "json" {
-		handler = slog.NewJSONHandler(w, opts)
-	} else {
-		handler = slog.NewTextHandler(w, opts)
-	}
-
-	slog.SetDefault(slog.New(handler))
-
-	return w, nil
-}
-
-func toLogLevel(level string) slog.Level {
-	switch level {
-	case "debug":
-		return slog.LevelDebug
-	case "info":
-		return slog.LevelInfo
-	case "warn":
-		return slog.LevelWarn
-	case "error":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
-	}
 }

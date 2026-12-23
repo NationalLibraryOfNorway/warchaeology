@@ -16,7 +16,7 @@ import (
 )
 
 func TestRootCmd(t *testing.T) {
-	NewWarcCommand()
+	NewApplication()
 }
 
 func TestLoadExplicitConfig(t *testing.T) {

@@ -365,7 +365,7 @@ func TestSelectivePrecedenceAndCompletion(t *testing.T) {
 			t.Fatal(data)
 		}
 	}
-	cmd, _, err := NewWarcCommand().Find([]string{"repair"})
+	cmd, _, err := NewApplication().Root.Find([]string{"repair"})
 	if err != nil {
 		t.Fatal(err)
 	}

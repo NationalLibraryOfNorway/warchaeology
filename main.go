@@ -17,13 +17,13 @@ var (
 )
 
 func main() {
-	cmd := cmd.NewWarcCommand()
+	app := cmd.NewApplication()
 
 	cmdversion.Set(version, commit, date)
-	cmd.Version = cmdversion.Version.GitVersion
-	cmd.SetVersionTemplate(`{{printf "%s\n" .Version}}`)
+	app.Root.Version = cmdversion.Version.GitVersion
+	app.Root.SetVersionTemplate(`{{printf "%s\n" .Version}}`)
 
-	if err := cmd.Execute(); err != nil {
+	if err := app.Execute(); err != nil {
 		os.Exit(1)
 	}
 }
