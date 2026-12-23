@@ -10,9 +10,14 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
 )
 
 // Application owns the CLI's logging resources. Configure or inspect Root
@@ -27,7 +32,7 @@ type Application struct {
 // NewApplication builds the command tree without opening any files.
 func NewApplication() *Application {
 	app := &Application{}
-	app.Root = app.newRootCommand()
+	app.Root = newRootCommand(app.initialize)
 	return app
 }
 
@@ -54,6 +59,74 @@ func (a *Application) initialize(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	return a.initLogger(cmd.ErrOrStderr())
+}
+
+func loadConfig(flags *pflag.FlagSet) error {
+	viper.SetEnvPrefix("WARC")
+	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
+	viper.AutomaticEnv()
+	if err := viper.BindPFlag(flag.ConfigFlag, flags.Lookup(flag.ConfigFlag)); err != nil {
+		return err
+	}
+	if err := loadConfigFile(); err != nil {
+		return err
+	}
+	if err := flag.CheckNullSelection(flags); err != nil {
+		return err
+	}
+	return viper.BindPFlags(flags)
+}
+
+func loadConfigFile() error {
+	if viper.IsSet(flag.ConfigFlag) {
+		viper.SetConfigFile(flag.Config())
+		return viper.ReadInConfig()
+	}
+
+	viper.SetConfigName("config")
+	viper.SetConfigType("yaml")
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("failed to get current working directory: %w", err)
+	}
+	viper.AddConfigPath(workingDirectory)
+	if userConfigDir, err := os.UserConfigDir(); err == nil {
+		viper.AddConfigPath(filepath.Join(userConfigDir, "warc"))
+	}
+	for _, root := range systemConfigRoots() {
+		viper.AddConfigPath(filepath.Join(root, "warc"))
+	}
+
+	// Only an implicitly discovered configuration is optional.
+	err = viper.ReadInConfig()
+	if _, ok := errors.AsType[viper.ConfigFileNotFoundError](err); ok {
+		return nil
+	}
+	return err
+}
+
+func systemConfigRoots() []string {
+	switch runtime.GOOS {
+	case "windows":
+		if root := os.Getenv("PROGRAMDATA"); root != "" {
+			return []string{root}
+		}
+		return nil
+	case "darwin", "ios":
+		return []string{"/Library/Application Support"}
+	default:
+		raw := os.Getenv("XDG_CONFIG_DIRS")
+		if raw == "" {
+			return []string{"/etc/xdg"}
+		}
+		var roots []string
+		for _, root := range filepath.SplitList(raw) {
+			if filepath.IsAbs(root) {
+				roots = append(roots, root)
+			}
+		}
+		return roots
+	}
 }
 
 func (a *Application) initLogger(out io.Writer) error {

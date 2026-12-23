@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,12 +12,24 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 )
 
-func TestRootCmd(t *testing.T) {
-	NewApplication()
+func TestRootCommandInitializer(t *testing.T) {
+	stop := errors.New("stop before execution")
+	root := newRootCommand(func(cmd *cobra.Command, _ []string) error {
+		if cmd.CommandPath() != "warc convert warc" {
+			t.Fatalf("unexpected command %q", cmd.CommandPath())
+		}
+		return stop
+	})
+	root.SilenceErrors, root.SilenceUsage = true, true
+	root.SetArgs([]string{"convert", "warc", "input.warc"})
+	if err := root.Execute(); err != stop {
+		t.Fatalf("expected initializer error, got %v", err)
+	}
 }
 
 func TestLoadExplicitConfig(t *testing.T) {

@@ -4,12 +4,6 @@
 package cmd
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
-
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/audit"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/cat"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/console"
@@ -26,11 +20,9 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/version"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/zipnum"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
-	"github.com/spf13/viper"
 )
 
-func (a *Application) newRootCommand() *cobra.Command {
+func newRootCommand(initialize func(*cobra.Command, []string) error) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "warc",
 		Short: "A tool for handling warc files",
@@ -38,102 +30,25 @@ func (a *Application) newRootCommand() *cobra.Command {
 Use convert warc to rewrite with different output settings, repair to correct individual records,
 and recover to stage and verify a recovered collection. Dedup writes eligible captures as revisits.
 Redupe builds independently replayable periods. Preview with redupe --audit and retain work with --index-dir.`,
-		PersistentPreRunE: a.initialize,
+		PersistentPreRunE: initialize,
 	}
 
-	// Add flags
 	flag.AddPersistentFlags(cmd)
-
-	cmd.AddCommand(index.NewCmdIndex(), serve.NewCmdServe(), zipnum.NewCmdZipnum())
-
-	// Add subcommands
-	cmd.AddCommand(ls.NewCmdList())           // ls
-	cmd.AddCommand(cat.NewCmdCat())           // cat
-	cmd.AddCommand(validate.NewCmdValidate()) // validate
-	cmd.AddCommand(console.NewCmdConsole())   // console
-	cmd.AddCommand(convert.NewCmdConvert())   // convert
-	cmd.AddCommand(redupe.NewCmdRedupe(), audit.NewCmdAudit(), recover.NewCmdRecover(), convertwarc.NewCmdRepair())
-	cmd.AddCommand(dedup.NewCmdDedup())     // dedup
-	cmd.AddCommand(version.NewCmdVersion()) // version
-
+	cmd.AddCommand(
+		audit.NewCmdAudit(),
+		cat.NewCmdCat(),
+		console.NewCmdConsole(),
+		convert.NewCmdConvert(),
+		dedup.NewCmdDedup(),
+		index.NewCmdIndex(),
+		ls.NewCmdList(),
+		recover.NewCmdRecover(),
+		redupe.NewCmdRedupe(),
+		convertwarc.NewCmdRepair(),
+		serve.NewCmdServe(),
+		validate.NewCmdValidate(),
+		version.NewCmdVersion(),
+		zipnum.NewCmdZipnum(),
+	)
 	return cmd
-}
-
-func loadConfig(flags *pflag.FlagSet) error {
-	viper.SetEnvPrefix("WARC")
-	viper.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
-	viper.AutomaticEnv()
-	if err := viper.BindPFlag("config", flags.Lookup("config")); err != nil {
-		return err
-	}
-	if err := loadConfigFile(); err != nil {
-		return err
-	}
-	if err := flag.CheckNullSelection(flags); err != nil {
-		return err
-	}
-	return viper.BindPFlags(flags)
-}
-
-func loadConfigFile() error {
-	if viper.IsSet("config") {
-		// Read config file specified by 'config' flag
-		viper.SetConfigFile(viper.GetString("config"))
-		return viper.ReadInConfig()
-	}
-
-	// Read config file from default locations
-	viper.SetConfigName("config") // name of config file (without extension)
-	viper.SetConfigType("yaml")   // REQUIRED if the config file does not have the extension in the name
-
-	// current directory
-	workingDirectory, err := os.Getwd()
-	if err != nil {
-		return fmt.Errorf("failed to get current working directory: %v", err)
-	}
-	viper.AddConfigPath(workingDirectory)
-	if userConfigDir, err := os.UserConfigDir(); err == nil {
-		viper.AddConfigPath(filepath.Join(userConfigDir, "warc"))
-	}
-	for _, root := range systemConfigRoots() {
-		viper.AddConfigPath(filepath.Join(root, "warc"))
-	}
-
-	return readConfigFile()
-}
-
-func systemConfigRoots() []string {
-	switch runtime.GOOS {
-	case "windows":
-		if root := os.Getenv("PROGRAMDATA"); root != "" {
-			return []string{root}
-		}
-		return nil
-	case "darwin", "ios":
-		return []string{"/Library/Application Support"}
-	default:
-		raw := os.Getenv("XDG_CONFIG_DIRS")
-		if raw == "" {
-			return []string{"/etc/xdg"}
-		}
-		var roots []string
-		for _, root := range filepath.SplitList(raw) {
-			if filepath.IsAbs(root) {
-				roots = append(roots, root)
-			}
-		}
-		return roots
-	}
-}
-
-func readConfigFile() error {
-	err := viper.ReadInConfig()
-	if err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
-			// Config file not found; ignore error
-			return nil
-		}
-		return err
-	}
-	return nil
 }

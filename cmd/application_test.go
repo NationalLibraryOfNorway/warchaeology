@@ -56,11 +56,15 @@ func TestLoggerBorrowsStderr(t *testing.T) {
 	viper.Reset()
 	t.Cleanup(viper.Reset)
 	app := NewApplication()
+	previous, writer, flags := slog.Default(), log.Writer(), log.Flags()
 	var stderr trackedLog
 	app.Root.SetErr(&stderr)
 	app.Root.SetArgs([]string{"validate", "--log-file", "-", "../testdata/warc/single-record.warc"})
 	if err := app.Execute(); err != nil {
 		t.Fatal(err)
+	}
+	if slog.Default() != previous || log.Writer() != writer || log.Flags() != flags {
+		t.Fatal("command left logging redirected to borrowed stderr")
 	}
 	if stderr.closes != 0 || stderr.Len() == 0 {
 		t.Fatalf("stderr: closes=%d bytes=%d", stderr.closes, stderr.Len())
