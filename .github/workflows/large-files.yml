@@ -1,0 +1,38 @@
+name: Large-file tests
+
+on:
+  schedule:
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Test runner
+        type: choice
+        default: ubuntu-latest
+        options:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.runner || 'ubuntu-latest' }}
+
+jobs:
+  test:
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.3'
+      - run: go test -tags=largefiles -p 1 -count=1 -v -timeout 10m ./...
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          args: --build-tags=largefiles
