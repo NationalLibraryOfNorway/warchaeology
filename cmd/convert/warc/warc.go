@@ -248,7 +248,7 @@ func newConversion(repair bool) *cobra.Command {
 				return err
 			}
 			cmd.SilenceUsage = true
-			return o.Run()
+			return o.Run(cmd.Context())
 		},
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
@@ -286,7 +286,7 @@ func (o *ConvertWarcOptions) Validate() error {
 
 // Run processes the inputs and waits for workers to finish.
 // The caller must close the options after Run returns.
-func (o *ConvertWarcOptions) Run() error {
+func (o *ConvertWarcOptions) Run(ctx context.Context) error {
 	if o.standalone {
 		slog.Info("Starting repair", "only", o.only.String())
 	}
@@ -302,7 +302,7 @@ func (o *ConvertWarcOptions) Run() error {
 		MinimumFree: o.MinWARCDiskFree,
 		Continue:    o.ContinueOnError,
 	}
-	return runner.Run(o.Paths, o.handleFile)
+	return runner.Run(ctx, o.Paths, o.handleFile)
 }
 
 func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter) (result stat.Result, resultErr error) {

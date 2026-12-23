@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -255,5 +256,67 @@ func TestApplicationVersion(t *testing.T) {
 	}
 	if info := version.Version; info.GitCommit != "abc123" || info.BuildDate != "2026-12-23" || version.SoftwareVersion() != "Warchaeology v7.1.2" {
 		t.Fatalf("unexpected build metadata %+v", info)
+	}
+}
+
+func TestApplicationExecutionContext(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	app := newTestApplication()
+	app.Root.SetErr(io.Discard)
+	app.Root.SilenceUsage = true
+	type key struct{}
+	ctx, cancel := context.WithCancel(context.WithValue(t.Context(), key{}, "first"))
+	defer cancel()
+	parent := &cobra.Command{Use: "parent"}
+	parent.AddCommand(&cobra.Command{
+		Use: "child",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if cmd.Context().Value(key{}) == "first" {
+				cancel()
+			}
+			return cmd.Context().Err()
+		},
+	})
+	app.Root.AddCommand(parent)
+	path := filepath.Join(t.TempDir(), "test.log")
+	app.Root.SetArgs([]string{"parent", "child", "--log-file", path})
+	if err := app.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation, got %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.Execute(); err != nil {
+		t.Fatalf("second execution inherited cancellation: %v", err)
+	}
+}
+
+func TestApplicationCanceledInput(t *testing.T) {
+	for _, name := range []string{"cat", "ls", "validate", "convert warc", "repair", "dedup"} {
+		t.Run(name, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			app := newTestApplication()
+			app.Root.SetErr(io.Discard)
+			app.Root.SilenceUsage = true
+			args := strings.Fields(name)
+			out := t.TempDir()
+			if name == "convert warc" || name == "repair" || name == "dedup" {
+				args = append(args, "--output-dir", out, "--min-disk-free=0")
+			}
+			if name == "dedup" {
+				args = append(args, "--index-dir", t.TempDir(), "--min-index-disk-free=0")
+			}
+			app.Root.SetArgs(append(args, "../testdata/warc/single-record.warc"))
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := app.ExecuteContext(ctx); !errors.Is(err, context.Canceled) {
+				t.Fatalf("expected cancellation, got %v", err)
+			}
+			if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+				t.Fatalf("unexpected output after cancellation: %v, %v", files, err)
+			}
+		})
 	}
 }

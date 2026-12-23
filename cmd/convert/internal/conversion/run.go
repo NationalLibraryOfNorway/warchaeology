@@ -45,7 +45,7 @@ type RunOptions struct {
 	outputErr   error
 }
 
-func (o RunOptions) Run(paths []string, handle FileHandler) error {
+func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler) error {
 	if o.Index != nil && (!o.Writer.OneToOneWriter || strings.Contains(o.Writer.SubDirPattern, "{")) {
 		// Check before workers can create output and mask a missing prior run.
 		o.outputErr = checkArchiveOutput(o.Writer.OutDir)
@@ -59,7 +59,7 @@ func (o RunOptions) Run(paths []string, handle FileHandler) error {
 			}
 		}
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	finishOutput, err := o.Writer.PrepareOutput(ctx, o.Walker)
 	if err != nil {

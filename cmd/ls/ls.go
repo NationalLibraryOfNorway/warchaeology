@@ -186,7 +186,7 @@ func NewCmdList() *cobra.Command {
 				return err
 			}
 			cmd.SilenceUsage = true
-			return o.Run()
+			return o.Run(cmd.Context())
 		},
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
@@ -212,8 +212,8 @@ func (o *ListOptions) Validate() error {
 
 // Run runs the ls command
 // The caller must close the options after Run returns.
-func (o *ListOptions) Run() error {
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+func (o *ListOptions) Run(ctx context.Context) error {
+	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	return o.fileWalker.ProcessInputs(ctx, o.paths, o.concurrency, o.continueOnError, o.handleFile)
 }

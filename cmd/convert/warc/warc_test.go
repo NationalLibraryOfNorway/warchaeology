@@ -227,7 +227,7 @@ func TestFailedBuilderCopyAndRetry(t *testing.T) {
 	run := func(handler conversion.FileHandler) error {
 		walker := filewalker.New(filewalker.WithFs(afero.NewOsFs()))
 		defer testcheck.Close(t, walker)
-		return (conversion.RunOptions{Writer: writer, Walker: walker, Index: index, Repair: true, Continue: true, Concurrency: 1}).Run([]string{input}, handler)
+		return (conversion.RunOptions{Writer: writer, Walker: walker, Index: index, Repair: true, Continue: true, Concurrency: 1}).Run(t.Context(), []string{input}, handler)
 	}
 	var attempted stat.Result
 	err = run(func(ctx context.Context, fs afero.Fs, path string, get conversion.GetWriter) (stat.Result, error) {

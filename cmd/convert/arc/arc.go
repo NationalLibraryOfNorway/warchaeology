@@ -204,7 +204,7 @@ func NewCmdConvertArc() *cobra.Command {
 				return err
 			}
 			cmd.SilenceUsage = true
-			return o.Run()
+			return o.Run(cmd.Context())
 		},
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
@@ -228,7 +228,7 @@ func (o *ConvertArcOptions) Validate() error {
 
 // Run processes the inputs and waits for workers to finish.
 // The caller must close the options after Run returns.
-func (o *ConvertArcOptions) Run() error {
+func (o *ConvertArcOptions) Run(ctx context.Context) error {
 	runner := conversion.RunOptions{
 		ReadProfile: o.readProfile,
 		Walker:      o.FileWalker,
@@ -240,7 +240,7 @@ func (o *ConvertArcOptions) Run() error {
 		MinimumFree: o.MinWARCDiskFree,
 		Continue:    o.ContinueOnError,
 	}
-	return runner.Run(o.Paths, o.handleFile)
+	return runner.Run(ctx, o.Paths, o.handleFile)
 }
 
 func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileName string, getWriter conversion.GetWriter) (result stat.Result, resultErr error) {

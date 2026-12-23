@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -43,7 +44,12 @@ func NewApplication(version, commit, date string) *Application {
 
 // Execute runs the CLI and releases resources even if a Cobra hook fails.
 // Executions must be sequential because logging and Viper use global state.
-func (a *Application) Execute() (err error) {
+func (a *Application) Execute() error {
+	return a.ExecuteContext(context.Background())
+}
+
+// ExecuteContext runs the CLI with caller-provided cancellation.
+func (a *Application) ExecuteContext(ctx context.Context) (err error) {
 	defer func() {
 		if closeErr := a.Close(); closeErr != nil {
 			// Cobra has already reported any command error.
@@ -53,10 +59,12 @@ func (a *Application) Execute() (err error) {
 			err = errors.Join(err, closeErr)
 		}
 	}()
-	return a.Root.Execute()
+	return a.Root.ExecuteContext(ctx)
 }
 
 func (a *Application) initialize(cmd *cobra.Command, _ []string) error {
+	// Cobra only inherits the root context on the first execution of a subcommand.
+	cmd.SetContext(cmd.Root().Context())
 	if err := loadConfig(cmd.Flags()); err != nil {
 		return err
 	}

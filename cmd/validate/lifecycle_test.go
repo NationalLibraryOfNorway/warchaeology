@@ -30,7 +30,7 @@ func TestRunReturnsMountFailureAndLeavesCleanupToCaller(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := o.Run(); err == nil {
+	if err := o.Run(t.Context()); err == nil {
 		t.Fatal("mount failure not returned")
 	}
 	if fs.closed {
@@ -44,7 +44,7 @@ func TestRunReturnsTraversalFailure(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	if err := o.Run(); !errors.Is(err, os.ErrNotExist) {
+	if err := o.Run(t.Context()); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Run = %v", err)
 	}
 }

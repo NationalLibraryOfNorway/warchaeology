@@ -174,7 +174,7 @@ func NewCmdConvertNedlib() *cobra.Command {
 				return err
 			}
 			cmd.SilenceUsage = true
-			return o.Run()
+			return o.Run(cmd.Context())
 		},
 	}
 
@@ -197,7 +197,7 @@ func (o *ConvertNedlibOptions) Validate() error {
 
 // Run processes the inputs and waits for workers to finish.
 // The caller must close the options after Run returns.
-func (o *ConvertNedlibOptions) Run() error {
+func (o *ConvertNedlibOptions) Run(ctx context.Context) error {
 	runner := conversion.RunOptions{
 		Walker:      o.FileWalker,
 		Index:       o.FileIndex,
@@ -208,7 +208,7 @@ func (o *ConvertNedlibOptions) Run() error {
 		MinimumFree: o.MinWARCDiskFree,
 		Continue:    o.ContinueOnError,
 	}
-	return runner.Run(o.Paths, o.handleFile)
+	return runner.Run(ctx, o.Paths, o.handleFile)
 }
 
 func (o *ConvertNedlibOptions) handleFile(ctx context.Context, fs afero.Fs, fileName string, getWriter conversion.GetWriter) (result stat.Result, resultErr error) {

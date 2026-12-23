@@ -220,7 +220,7 @@ func NewCmdValidate() *cobra.Command {
 				return err
 			}
 			cmd.SilenceUsage = true
-			return o.Run()
+			return o.Run(cmd.Context())
 		},
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
@@ -244,8 +244,8 @@ func (o *ValidateOptions) Validate() error {
 
 // Run processes the inputs and waits for workers to finish.
 // The caller must close the options after Run returns.
-func (o *ValidateOptions) Run() (runErr error) {
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+func (o *ValidateOptions) Run(ctx context.Context) (runErr error) {
+	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 	done := make(chan struct{})
 	var processingErr error

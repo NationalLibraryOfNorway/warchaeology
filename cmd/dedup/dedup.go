@@ -307,7 +307,7 @@ Use warc audit COLLECTION to verify revisit targets in existing output.`,
 				return err
 			}
 			cmd.SilenceUsage = true
-			return o.Run()
+			return o.Run(cmd.Context())
 		},
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
@@ -347,7 +347,7 @@ type fileResult struct {
 
 // Run processes the inputs and publishes the output before recording progress.
 // The caller must close the options after Run returns.
-func (o *DedupOptions) Run() error {
+func (o *DedupOptions) Run(ctx context.Context) error {
 	if err := o.DigestIndex.BeginOutputRun(); err != nil {
 		return err
 	}
@@ -357,7 +357,7 @@ func (o *DedupOptions) Run() error {
 	var processingErr error
 	var processed []fileResult
 
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
 	defer cancel()
 
 	finishOutput, err := o.WarcWriterConfig.PrepareOutput(ctx, o.FileWalker)
