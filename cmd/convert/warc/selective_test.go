@@ -5,10 +5,12 @@ package warc
 
 import (
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -36,15 +38,53 @@ func (w *probeWriter) Write(r gowarc.WarcRecord) (gowarc.WriteResult, error) {
 		}
 		w.files = len(files)
 		for _, file := range files {
-			info, err := file.Info()
+			size, err := spillSize(filepath.Join(w.dir, file.Name()))
 			if err != nil {
 				return gowarc.WriteResult{}, err
 			}
-			w.spill += info.Size()
+			w.spill += size
 		}
 	}
 	_, err := gowarc.WriteRecord(io.Discard, r)
 	return gowarc.WriteResult{}, err
+}
+
+// Directory entries on Windows can report stale sizes while gowarc still
+// has the spill open. Query a separate handle without moving the writer offset.
+func spillSize(path string) (size int64, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	info, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return info.Size(), nil
+}
+
+func TestSelectiveOpenSpillSize(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "spill")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range []string{"", "payload"} {
+		if _, err := f.WriteString(data); err != nil {
+			t.Error(err)
+			break
+		}
+		if size, err := spillSize(path); err != nil || size != int64(len(data)) {
+			t.Errorf("open spill size=%d, want %d, err=%v", size, len(data), err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func repairFixture(mode string, size int) (string, flag.RepairSelection) {
@@ -116,7 +156,7 @@ func TestSelectiveDiskBacked(t *testing.T) {
 			o.configureRepair([]gowarc.WarcRecordOption{gowarc.WithRawBlockFallback(), gowarc.WithBufferMaxMemBytes(1), gowarc.WithBufferTmpDir(dir)})
 			w := measureRepair(t, o, input, dir, mode)
 			if mode != "fields" && (w.files != 1 || w.spill == 0) {
-				t.Fatalf("expected one spill, got %d files, %d bytes", w.files, w.spill)
+				t.Errorf("expected one spill, got %d files, %d bytes", w.files, w.spill)
 			}
 			if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
 				t.Fatalf("temporary files %v: %v", files, err)
