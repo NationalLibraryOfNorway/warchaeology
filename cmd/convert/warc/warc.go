@@ -100,11 +100,7 @@ func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
 	f.OutputHookFlags.AddFlags(cmd)
 	f.InputHookFlags.AddFlags(cmd)
 	f.UtilFlags.AddFlags(cmd)
-	if !f.RepairFlags.Always {
-		f.RepairFlags.AddFlags(cmd)
-	} else {
-		flag.AddOnlyFlag(cmd)
-	}
+	f.RepairFlags.AddFlags(cmd)
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
@@ -112,8 +108,9 @@ func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWarcOptions, err error) {
+	standalone := f.RepairFlags.Standalone()
 	var only flag.RepairSelection
-	if f.RepairFlags.Always {
+	if standalone {
 		only, err = flag.ReadSelection(cmd)
 		if err != nil {
 			return nil, err
@@ -147,10 +144,10 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 	}
 
 	o := &ConvertWarcOptions{
-		Repair:             f.RepairFlags.Repair(),
-		preserveVersion:    f.RepairFlags.Always && f.WarcWriterConfigFlags.WarcVersion() == "preserve",
+		Repair:             f.RepairFlags.Enabled(),
+		preserveVersion:    standalone && f.WarcWriterConfigFlags.WarcVersion() == "preserve",
 		only:               only,
-		standalone:         f.RepairFlags.Always,
+		standalone:         standalone,
 		tail:               tail,
 		Concurrency:        f.ConcurrencyFlags.Concurrency(),
 		MinWARCDiskFree:    diskFree,
@@ -218,19 +215,19 @@ func NewCmdConvertWarc() *cobra.Command {
 
 func NewCmdRepair() *cobra.Command { return newConversion(true) }
 
-func newConversion(repair bool) *cobra.Command {
+func newConversion(standalone bool) *cobra.Command {
 	flags := NewConvertWarcFlags()
-	flags.RepairFlags.Always = repair
+	flags.RepairFlags = flag.NewRepairFlags(standalone)
 
 	var cmd = &cobra.Command{
 		Use:   "warc FILE/DIR ...",
 		Short: "Rewrite WARCs with different output settings",
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			if repair && !flag.Explicit(cmd, flag.OutputDir) {
+			if standalone && !flag.Explicit(cmd, flag.OutputDir) {
 				return errors.New("repair requires --output-dir")
 			}
-			if !repair && flags.RepairFlags.Repair() {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "deprecated: convert warc --repair (-R); use warc repair")
+			if !standalone && flags.RepairFlags.Enabled() {
+				cmd.PrintErrln("deprecated: convert warc --repair (-R); use warc repair")
 			}
 			o, err := flags.ToConvertWarcOptions(cmd)
 			if err != nil {
@@ -254,7 +251,7 @@ func newConversion(repair bool) *cobra.Command {
 	}
 
 	cmd.Long = "Rewrite WARC files with the selected output settings, including compression."
-	if repair {
+	if standalone {
 		cmd.Use = "repair FILE/DIR ..."
 		cmd.Short = "Correct records using their own bytes"
 		cmd.Long = `Preserve each record's WARC version by default. Verified corrections are warnings.

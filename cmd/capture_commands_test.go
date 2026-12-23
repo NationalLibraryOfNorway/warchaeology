@@ -1964,7 +1964,11 @@ func TestDedupMissingDigestModes(t *testing.T) {
 				t.Fatal("contradictory digest passed")
 			}
 			legacy := mode == "-R" || mode == "both" || mode == "config"
-			if strings.Contains(diagnostics.String(), "deprecated:") != legacy {
+			wantWarnings := 0
+			if legacy {
+				wantWarnings = 1
+			}
+			if strings.Count(diagnostics.String(), "deprecated:") != wantWarnings {
 				t.Fatalf("unexpected diagnostic %s", diagnostics.String())
 			}
 			data, err := os.ReadFile(filepath.Join(out, "source.warc"))
@@ -2668,5 +2672,53 @@ func TestRemovedFTPInput(t *testing.T) {
 	}
 	if err := executeCaptureCommand(t, "ls", "--ftp-pool-size=1"); err == nil || !strings.Contains(err.Error(), "unknown flag") {
 		t.Fatalf("expected unknown flag, got %v", err)
+	}
+}
+
+func TestRepairFlagRegistration(t *testing.T) {
+	root := newTestApplication().Root
+	for _, name := range []string{"dedup", "convert warc", "repair"} {
+		command, _, err := root.Find(strings.Fields(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		flags := command.Flags()
+		standalone := name == "repair"
+		if (flags.Lookup("only") != nil) != standalone {
+			t.Errorf("%s: unexpected --only registration", name)
+		}
+		repair := flags.Lookup("repair")
+		if (repair == nil) != standalone || flags.ShorthandLookup("R") != repair {
+			t.Errorf("%s: unexpected --repair/-R registration", name)
+		}
+	}
+}
+
+func TestConversionRepairWarnings(t *testing.T) {
+	for _, tc := range []struct {
+		command  string
+		env      string
+		warnings int
+	}{
+		{"convert warc --repair", "false", 1},
+		{"convert warc", "true", 1},
+		{"convert warc --repair=false", "true", 0},
+		{"repair", "true", 0},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			viper.Reset()
+			t.Cleanup(viper.Reset)
+			t.Setenv("WARC_REPAIR", tc.env)
+			app := newTestApplication()
+			var diagnostics bytes.Buffer
+			app.Root.SetErr(&diagnostics)
+			app.Root.SetArgs(append(strings.Fields(tc.command), "--output-dir", t.TempDir(), "--min-disk-free=0", "../testdata/warc/single-record.warc"))
+			if err := app.Execute(); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(diagnostics.String(), "deprecated:") != tc.warnings {
+				t.Fatalf("unexpected diagnostics %s", diagnostics.String())
+			}
+		})
 	}
 }

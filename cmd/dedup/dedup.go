@@ -206,7 +206,8 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 	warcRecordOptions = append(warcRecordOptions, f.RepairFlags.ToWarcRecordOptions()...)
 	warcRecordOptions = append(warcRecordOptions, f.WarcRecordOptionFlags.FullReadOptions()...)
 
-	addMissing := f.RepairFlags.Repair() || viper.GetBool("add-missing-digests")
+	repair := f.RepairFlags.Enabled()
+	addMissing := repair || viper.GetBool("add-missing-digests")
 	if addMissing {
 		// Dedup verifies existing labels before adding missing digests.
 		// Keep both operations under its own eligibility checks.
@@ -230,7 +231,7 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 
 	o := &DedupOptions{
 		readProfile: fmt.Sprintf("%s;force=%t;repair=%t;add-digests=%t;types=%v;gain=%d",
-			f.WarcRecordOptionFlags.ReadProfile(), f.WarcFileFlags.Force(), f.RepairFlags.Repair(), addMissing, recordTypes, minimumGain),
+			f.WarcRecordOptionFlags.ReadProfile(), f.WarcFileFlags.Force(), repair, addMissing, recordTypes, minimumGain),
 		Paths:              fileList,
 		addMissingDigests:  addMissing,
 		Force:              f.WarcFileFlags.Force(),
@@ -288,8 +289,8 @@ Use the output only after dedup exits successfully, including output copied by h
 If the run fails or is interrupted, discard its output and rerun with fresh output and indexes.
 Use warc audit COLLECTION to verify revisit targets in existing output.`,
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			if flags.RepairFlags.Repair() {
-				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "deprecated: dedup --repair (-R); use --add-missing-digests for missing labels or warc repair for record repair")
+			if flags.RepairFlags.Enabled() {
+				cmd.PrintErrln("deprecated: dedup --repair (-R); use --add-missing-digests for missing labels or warc repair for record repair")
 			}
 			o, err := flags.ToDedupOptions()
 			if err != nil {
