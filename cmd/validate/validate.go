@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os/signal"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
@@ -245,7 +243,7 @@ func (o *ValidateOptions) Validate() error {
 // Run processes the inputs and waits for workers to finish.
 // The caller must close the options after Run returns.
 func (o *ValidateOptions) Run(ctx context.Context) (runErr error) {
-	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})
 	var processingErr error

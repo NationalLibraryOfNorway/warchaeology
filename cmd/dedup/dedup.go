@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os/signal"
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
@@ -357,7 +355,7 @@ func (o *DedupOptions) Run(ctx context.Context) error {
 	var processingErr error
 	var processed []fileResult
 
-	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	finishOutput, err := o.WarcWriterConfig.PrepareOutput(ctx, o.FileWalker)

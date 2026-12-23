@@ -75,7 +75,7 @@ func NewCmdConsole() *cobra.Command {
 				return err
 			}
 			cmd.SilenceUsage = true
-			return ui.NewApp(opts).Run()
+			return ui.NewApp(opts).Run(cmd.Context())
 		},
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}

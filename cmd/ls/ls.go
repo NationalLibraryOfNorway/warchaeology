@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
@@ -213,8 +211,6 @@ func (o *ListOptions) Validate() error {
 // Run runs the ls command
 // The caller must close the options after Run returns.
 func (o *ListOptions) Run(ctx context.Context) error {
-	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
-	defer cancel()
 	return o.fileWalker.ProcessInputs(ctx, o.paths, o.concurrency, o.continueOnError, o.handleFile)
 }
 

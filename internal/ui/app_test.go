@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func simulator(t *testing.T) (*App, *gocui.Gui) {
 	t.Cleanup(gui.Close)
 	app := NewApp(&Options{Dir: t.TempDir()})
 	t.Cleanup(app.stopScanning)
-	if err := app.setup(gui); err != nil {
+	if err := app.setup(t.Context(), gui); err != nil {
 		t.Fatal(err)
 	}
 	return app, gui
@@ -185,5 +186,27 @@ func TestRecordDetailsDisplaysFailedRead(t *testing.T) {
 	}
 	if !strings.Contains(view.Buffer(), "EOF") {
 		t.Fatalf("expected read diagnostic, got %q", view.Buffer())
+	}
+}
+
+func TestConsoleCancellation(t *testing.T) {
+	// gocui polls a global screen asynchronously, even briefly after Close.
+	if os.Getenv("TEST_CONSOLE_CHILD") != "1" {
+		child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestConsoleCancellation$", "-test.timeout=10s")
+		child.Env = append(os.Environ(), "TEST_CONSOLE_CHILD=1")
+		if out, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("console cancellation: %v\n%s", err, out)
+		}
+		return
+	}
+	_, gui := simulator(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	gui.UpdateAsync(func(*gocui.Gui) error {
+		cancel()
+		return nil
+	})
+	if err := mainLoop(ctx, gui); err != nil {
+		t.Fatal(err)
 	}
 }

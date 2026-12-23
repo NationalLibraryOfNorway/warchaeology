@@ -8,9 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/signal"
 	"runtime"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/auditcommand"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
@@ -85,9 +83,7 @@ func NewCmdAudit() *cobra.Command {
 				VerifyPayloads: viper.GetBool(verifyPayloads),
 				Concurrency:    viper.GetInt(flag.Concurrency),
 			}
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
-			return options.Run(ctx)
+			return options.Run(cmd.Context())
 		},
 	}
 	flags.AddFlags(cmd)

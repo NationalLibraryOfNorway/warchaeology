@@ -91,7 +91,10 @@ func NewApp(opts *Options) *App {
 	}
 }
 
-func (a *App) Run() error {
+func (a *App) Run(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	gui, err := gocui.NewGui(gocui.OutputTrue, true)
 	if err != nil {
 		return err
@@ -99,17 +102,26 @@ func (a *App) Run() error {
 	defer gui.Close()
 	defer a.stopScanning()
 
-	if err := a.setup(gui); err != nil {
+	if err := a.setup(ctx, gui); err != nil {
 		return err
 	}
-	err = gui.MainLoop()
+	return mainLoop(ctx, gui)
+}
+
+func mainLoop(ctx context.Context, gui *gocui.Gui) error {
+	stop := context.AfterFunc(ctx, func() {
+		gui.UpdateAsync(func(*gocui.Gui) error { return gocui.ErrQuit })
+	})
+	defer stop()
+
+	err := gui.MainLoop()
 	if errors.Is(err, gocui.ErrQuit) {
 		err = nil
 	}
 	return err
 }
 
-func (a *App) setup(gui *gocui.Gui) error {
+func (a *App) setup(ctx context.Context, gui *gocui.Gui) error {
 	a.gui = gui
 
 	gui.Cursor = false
@@ -121,7 +133,7 @@ func (a *App) setup(gui *gocui.Gui) error {
 		viewFiles,
 		func(f string) string { return f },
 		a,
-		a.onFileSelected,
+		func(name string, ok bool) { a.onFileSelected(ctx, name, ok) },
 	)
 
 	a.recordsWidget = widgets.NewListWidget(

@@ -12,11 +12,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
@@ -59,7 +57,7 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 			}
 		}
 	}
-	ctx, cancel := signal.NotifyContext(ctx, syscall.SIGTERM, syscall.SIGINT)
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	finishOutput, err := o.Writer.PrepareOutput(ctx, o.Walker)
 	if err != nil {

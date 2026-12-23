@@ -4,7 +4,10 @@
 package main
 
 import (
+	"context"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd"
 )
@@ -16,8 +19,14 @@ var (
 )
 
 func main() {
-	app := cmd.NewApplication(version, commit, date)
-	if err := app.Execute(); err != nil {
+	if err := run(); err != nil {
 		os.Exit(1)
 	}
+}
+
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	return cmd.NewApplication(version, commit, date).ExecuteContext(ctx)
 }

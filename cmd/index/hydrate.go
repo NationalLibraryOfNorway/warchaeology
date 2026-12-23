@@ -12,10 +12,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/loader"
@@ -38,10 +36,8 @@ func newCmdHydrate() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.input, o.diagnostics = args[0], cmd.ErrOrStderr()
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGTERM, syscall.SIGINT)
-			defer cancel()
 			cmd.SilenceUsage = true
-			return o.run(ctx)
+			return o.run(cmd.Context())
 		},
 	}
 	cmd.Flags().StringVar(&o.warcRoot, "warc-root", "", "root directory of the WARCs used for replay")

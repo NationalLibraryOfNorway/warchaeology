@@ -12,10 +12,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
@@ -209,10 +207,8 @@ to record source-to-output mappings.`,
 			if err = o.Validate(); err != nil {
 				return err
 			}
-			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
-			defer cancel()
 			cmd.SilenceUsage = true
-			return o.Run(ctx)
+			return o.Run(cmd.Context())
 		},
 	}
 	f.AddFlags(cmd)
