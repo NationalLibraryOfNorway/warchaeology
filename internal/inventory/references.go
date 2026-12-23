@@ -15,6 +15,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 )
 
 // ReferenceRecord contains only the WARC headers needed for reference checks.
@@ -102,7 +103,7 @@ type ReferenceIndex struct {
 }
 
 func OpenReferenceIndex(dir string) (*ReferenceIndex, error) {
-	store, err := Open(badger.DefaultOptions(dir).WithLogger(nil), CaptureMetadata)
+	store, err := Open(badgeropts.DefaultOptions(dir).WithLogger(nil), CaptureMetadata)
 	if err != nil {
 		return nil, err
 	}

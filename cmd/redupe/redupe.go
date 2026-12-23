@@ -20,6 +20,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/warchaeology/v7/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v7/internal/hooks"
@@ -392,7 +393,7 @@ func (o *RedupeOptions) open(ctx context.Context) (err error) {
 		return err
 	}
 	// Keep a lock for the whole run, including inventory and publication.
-	o.state, err = badger.Open(badger.DefaultOptions(filepath.Join(o.IndexDir, "run-state")).WithLogger(nil).WithSyncWrites(true))
+	o.state, err = badger.Open(badgeropts.DefaultOptions(filepath.Join(o.IndexDir, "run-state")).WithLogger(nil).WithSyncWrites(true))
 	if err != nil {
 		return err
 	}

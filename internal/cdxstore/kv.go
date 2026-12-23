@@ -16,6 +16,7 @@ import (
 	"uuid"
 
 	"github.com/dgraph-io/badger/v4"
+	"github.com/nationallibraryofnorway/warchaeology/v7/internal/badgeropts"
 )
 
 const badgerFormat = "badger"
@@ -46,7 +47,7 @@ func openKV(ctx context.Context, o Options) (*badgerKV, error) {
 	}
 	switch o.Format {
 	case badgerFormat:
-		opts := badger.DefaultOptions(o.Dir).WithReadOnly(o.ReadOnly).WithSyncWrites(!o.Scratch).WithMemTableSize(32 << 20).WithNumMemtables(2).WithBlockCacheSize(16 << 20).WithIndexCacheSize(8 << 20).WithValueLogFileSize(64 << 20).WithLogger(nil)
+		opts := badgeropts.DefaultOptions(o.Dir).WithReadOnly(o.ReadOnly).WithSyncWrites(!o.Scratch).WithMemTableSize(32 << 20).WithNumMemtables(2).WithBlockCacheSize(16 << 20).WithIndexCacheSize(8 << 20).WithValueLogFileSize(64 << 20).WithLogger(nil)
 		var lock *os.File
 		if runtime.GOOS == "windows" && o.ReadOnly {
 			// Badger writers exclusively open LOCK with delete-on-close. A shared
