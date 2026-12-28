@@ -17,12 +17,12 @@ import (
 	"time"
 
 	"github.com/julienschmidt/httprouter"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/keyvalue"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/server/api"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/server/handlers"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/keyvalue"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/server/api"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/server/handlers"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 

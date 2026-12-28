@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/badgeropts"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/badgeropts"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/inventory"
 	"github.com/spf13/afero"
 )
 

@@ -4,6 +4,14 @@ title: Migration notes
 
 ## Upgrading from v8 to v9.0.0
 
+### Update the Go module path
+
+Change imports from `github.com/nationallibraryofnorway/warchaeology/v8`
+to `github.com/nationallibraryofnorway/warchaeology/v9`. Replace the v8
+requirement in `go.mod` with
+`github.com/nationallibraryofnorway/warchaeology/v9 v9.0.0` and run
+`go mod tidy`.
+
 ### Choose an output version
 
 `warc convert warc` now defaults to `--warc-version=preserve`, including
