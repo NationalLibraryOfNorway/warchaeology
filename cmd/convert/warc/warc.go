@@ -186,9 +186,8 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 		}
 	} else if o.Repair {
 		o.readProfile += fmt.Sprintf(";repair-policy=2;version=%s;legacy=false", f.WarcWriterConfigFlags.WarcVersion())
-	} else if o.preserveVersion {
-		// The writer uses 1.1 for generated records in both modes.
-		o.readProfile += ";version=preserve"
+	} else {
+		o.readProfile += ";version=" + f.WarcWriterConfigFlags.WarcVersion()
 	}
 	if tail == conversion.Salvage {
 		o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithPartialRecords())

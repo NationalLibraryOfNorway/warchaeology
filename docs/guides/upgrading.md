@@ -17,10 +17,14 @@ requirement in `go.mod` with
 `warc convert warc` now defaults to `--warc-version=preserve`, including
 when using the deprecated `--repair` flag. Mixed inputs retain each record's
 1.0 or 1.1 version. Generated records without a source use 1.1.
-Specify `--warc-version=1.1` to keep the v8 conversion default. Use a fresh
-index and output directory when switching version policies.
+Specify `--warc-version=1.1` to keep the v8 conversion default.
 `warc repair` already defaults to preservation. ARC and NEDLIB conversion
 still default to 1.1.
+
+With `--keep-index`, `warc convert warc` checks the requested version
+against the saved checkpoint. Use a fresh index and output directory when
+switching between `preserve`, `1.0` and `1.1`, or when resuming a v8 conversion
+whose checkpoint omitted the output version.
 
 ### Check recovery warnings in automated workflows
 

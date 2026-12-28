@@ -34,17 +34,46 @@ func TestConvertWarcVersions(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := t.TempDir()
-			args := []string{"convert", "warc", "--one-to-one", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--keep-index", "--index-dir", t.TempDir(), src}
+			args := []string{"convert", "warc", "--one-to-one", "--compress=false", "--min-disk-free=0", "--output-dir", out, src}
 			if err := executeCaptureCommand(t, append(args, tc.flags...)...); err != nil {
 				t.Fatal(err)
 			}
 			checkConvertedVersions(t, filepath.Join(out, "mixed.warc"), tc.want)
-			if tc.name == "default" {
-				err := executeCaptureCommand(t, append(args, "--warc-version=1.1")...)
-				if err == nil || !strings.Contains(err.Error(), "incompatible read settings") {
-					t.Fatalf("expected incompatible checkpoint, got %v", err)
+		})
+	}
+}
+
+func TestConvertWarcCheckpointVersion(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "input.warc")
+	if err := os.WriteFile(src, resourceBytes(1), 0600); err != nil {
+		t.Fatal(err)
+	}
+	versions := []string{"preserve", "1.0", "1.1"}
+	for _, initial := range versions {
+		t.Run(initial, func(t *testing.T) {
+			out := t.TempDir()
+			args := []string{"convert", "warc", "--one-to-one", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--keep-index", "--index-dir", t.TempDir(), src}
+			if err := executeCaptureCommand(t, append(args, "--warc-version="+initial)...); err != nil {
+				t.Fatal(err)
+			}
+			for _, requested := range versions {
+				err := executeCaptureCommand(t, append(args, "--warc-version="+requested)...)
+				if requested == initial {
+					if err != nil {
+						t.Errorf("same version rejected: %v", err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), "incompatible read settings") {
+					t.Errorf("switch to %s: expected incompatible checkpoint, got %v", requested, err)
 				}
 			}
+			want := initial
+			if initial == "preserve" {
+				if err := executeCaptureCommand(t, args...); err != nil {
+					t.Errorf("default should reuse preserve checkpoint: %v", err)
+				}
+				want = "1.1"
+			}
+			checkConvertedVersions(t, filepath.Join(out, "input.warc"), want)
 		})
 	}
 }
