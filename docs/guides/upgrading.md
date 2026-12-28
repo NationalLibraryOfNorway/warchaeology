@@ -4,6 +4,16 @@ title: Migration notes
 
 ## Upgrading from v8 to v9.0.0
 
+### Choose an output version
+
+`warc convert warc` now defaults to `--warc-version=preserve`, including
+when using the deprecated `--repair` flag. Mixed inputs retain each record's
+1.0 or 1.1 version. Generated records without a source use 1.1.
+Specify `--warc-version=1.1` to keep the v8 conversion default. Use a fresh
+index and output directory when switching version policies.
+`warc repair` already defaults to preservation. ARC and NEDLIB conversion
+still default to 1.1.
+
 ### Check recovery warnings in automated workflows
 
 In v8, a successful tail drop or salvage returned 1. In v9, `warc repair`,

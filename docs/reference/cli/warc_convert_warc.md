@@ -8,6 +8,9 @@ Rewrite WARCs with different output settings
 ### Synopsis
 
 Rewrite WARC files with the selected output settings, including compression.
+Preserve each source record's WARC version by default, including mixed
+1.0 and 1.1 inputs. Generated records without a source use 1.1 in preserve
+mode. Use --warc-version=1.1 or --warc-version=1.0 to force a version.
 
 ```
 warc convert warc FILE/DIR ... [flags]
@@ -85,7 +88,7 @@ warc convert warc FILE/DIR ... [flags]
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz])
   -s, --symlinks[=true|false]            follow symbolic links while walking
       --tmp-dir string                   directory used for temporary files (default "/tmp")
-      --warc-version string              WARC version used for generated files (default "1.1")
+      --warc-version string              preserve each record's WARC version or force 1.0 or 1.1 (default "preserve")
 ```
 
 ### Options inherited from parent commands

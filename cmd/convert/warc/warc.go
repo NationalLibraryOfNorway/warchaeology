@@ -145,7 +145,7 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 
 	o := &ConvertWarcOptions{
 		Repair:             f.RepairFlags.Enabled(),
-		preserveVersion:    standalone && f.WarcWriterConfigFlags.WarcVersion() == "preserve",
+		preserveVersion:    f.WarcWriterConfigFlags.WarcVersion() == "preserve",
 		only:               only,
 		standalone:         standalone,
 		tail:               tail,
@@ -186,6 +186,9 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 		}
 	} else if o.Repair {
 		o.readProfile += fmt.Sprintf(";repair-policy=2;version=%s;legacy=false", f.WarcWriterConfigFlags.WarcVersion())
+	} else if o.preserveVersion {
+		// The writer uses 1.1 for generated records in both modes.
+		o.readProfile += ";version=preserve"
 	}
 	if tail == conversion.Salvage {
 		o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithPartialRecords())
@@ -250,7 +253,10 @@ func newConversion(standalone bool) *cobra.Command {
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
 
-	cmd.Long = "Rewrite WARC files with the selected output settings, including compression."
+	cmd.Long = `Rewrite WARC files with the selected output settings, including compression.
+Preserve each source record's WARC version by default, including mixed
+1.0 and 1.1 inputs. Generated records without a source use 1.1 in preserve
+mode. Use --warc-version=1.1 or --warc-version=1.0 to force a version.`
 	if standalone {
 		cmd.Use = "repair FILE/DIR ..."
 		cmd.Short = "Correct records using their own bytes"

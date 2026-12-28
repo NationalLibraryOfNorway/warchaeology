@@ -13,6 +13,7 @@ module.exports = {
       type: 'category',
       label: 'Guides',
       items: [
+        'guides/command-effects',
         'guides/dedup-audit',
         'guides/redupe',
         'guides/capture-indexes',

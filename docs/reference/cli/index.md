@@ -4,6 +4,9 @@ title: Usage
 
 The tool binary is named `warc`.
 
+[Compare what each command changes](../../guides/command-effects.md), including WARC versions,
+digests, compression and index data.
+
 ## Syntax
 
 ```text
