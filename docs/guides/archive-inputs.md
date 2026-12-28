@@ -111,6 +111,7 @@ require confirmed physical end of input.
 | Recognizable partial signature or header | Omit it | Fail without a usable header |
 | Short block, including zero bytes | Omit the record | Keep the available bytes and correct the length |
 | Complete block missing a delimiter or gzip trailer | Omit the record | Restore framing without adding a truncation header |
+| Corrupt DEFLATE data or bad gzip trailer checksum in a record-aligned WARC | Omit the record if the checks below pass | Fail |
 
 A shortened block keeps a valid `WARC-Truncated` reason or receives
 `WARC-Truncated: unspecified`. Salvage preserves embedded HTTP bytes,
@@ -118,16 +119,53 @@ replaces the block digest with SHA-256 and removes stale payload digests.
 It adds a payload digest only for an unsegmented resource whose payload is
 the block. A lost gzip trailer leaves the original checksum unverified.
 
-Salvage refuses revisits and segmented records. Neither policy accepts
-checksum failures, arbitrary junk, a short member followed by more input,
-or an unusable ARC file description. Plain ARC files can still omit the
-last newline.
+Salvage refuses revisits, segmented records and gzip checksum failures.
+Neither policy accepts arbitrary trailing junk after a complete record,
+a short member followed by more input, or an unusable ARC file description.
+Plain ARC files can still omit the last newline.
 
-When recovery occurs, conversion and repair publish completed output, report
-the action and exit nonzero. The same applies to a gap skipped with `--force`.
+In record-aligned gzip WARCs, a truncated DEFLATE block can consume bytes
+from a later record before the decoder reaches EOF. Both policies scan the
+damaged member for later WARC signatures and refuse recovery if they find
+one. Embedded WARC data can also trigger this safeguard.
+
+A successful drop or salvage logs a warning and exits 0 if the run has
+no other errors. Check `dropped`, `salvaged` and `skippedBytes` in the
+summary to identify data loss. A gap skipped with `--force` still causes
+exit 1, even if the final record was also dropped or salvaged.
 Recovered inputs receive no clean checkpoint. A fatal error prevents publication
 of the affected output, including the entire shared output when writing
 multiple inputs together.
+
+### Example of a corrupt final gzip member
+
+Suppose `capture.warc.gz` contains three WARC records, each in its own gzip
+member. The first two are complete. The third has an invalid DEFLATE block
+and the decoder stops before reaching the end of the file.
+
+```shell
+warc repair --incomplete-tail=drop --output-dir recovered capture.warc.gz
+```
+
+The command scans from one byte past the start of the damaged member to
+the end of the file. It looks for a plain `WARC/` signature and checks
+whether candidate gzip members decompress to a `WARC/` signature. If it
+finds neither, it publishes the first two records, reports the full discarded
+byte range and exits 0. If a fourth record follows the damage, its
+signature stops recovery and the command publishes no output for this file.
+A read error also stops recovery.
+
+The scan can mistake embedded WARC data for a later record. It cannot
+detect later records whose signatures are also destroyed. Keep the original
+file and review the reported offset and size before using the output.
+
+For a bad gzip trailer checksum, the member boundary is known. The trailer
+must end at physical EOF for `drop` to omit that record. Both forms of
+corruption recovery apply only to `repair` and `convert warc` in the default
+record-aligned mode. With `--sequential-gzip`, one member can contain
+multiple records. DEFLATE corruption and checksum failures remain fatal in that
+mode and for ARC input. The `salvage` policy never rebuilds a record from corrupt DEFLATE
+data or a failed gzip checksum.
 
 ## Select a file inside an archive
 

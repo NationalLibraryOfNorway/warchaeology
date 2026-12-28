@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/wacz"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/wacz"
 )
 
 type page struct {

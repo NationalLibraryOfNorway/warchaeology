@@ -14,8 +14,8 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcdigest"
 )
 
 func checkIdenticalProfile(record gowarc.WarcRecord) error {

@@ -13,9 +13,9 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
 	"github.com/spf13/afero"
 )
 

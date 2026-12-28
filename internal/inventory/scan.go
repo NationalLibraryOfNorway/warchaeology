@@ -17,11 +17,11 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcdigest"
 	"github.com/spf13/afero"
 )
 

@@ -49,7 +49,7 @@ warc repair FILE/DIR ... [flags]
       --flush[=true|false]               sync each WARC file to disk after every record
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
   -h, --help[=true|false]                help for repair
-      --incomplete-tail string           handle confirmed final truncation (reject, drop, salvage) (default "reject")
+      --incomplete-tail string           handle a damaged final record (reject, drop, salvage). Successful drop or salvage warns and exits 0 unless other errors occur (default "reject")
       --index-dir string                 directory used to store index data (default "/home/vscode/.cache/warchaeology/repair")
   -i, --input-file string                input filesystem source; default is the local OS filesystem
                                          Legal values:

@@ -14,10 +14,10 @@ import (
 	"sync"
 	"uuid"
 
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/storagecodec"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
 )
 
 const rebuildInstructions = "rebuild native indexes from archives or reimport uploaded collections from CDXJ into a new database"

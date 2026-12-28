@@ -16,13 +16,21 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
 )
 
 func tailMember(t *testing.T, data []byte) []byte {
 	t.Helper()
+	return tailMemberLevel(t, data, gzip.DefaultCompression)
+}
+
+func tailMemberLevel(t *testing.T, data []byte, level int) []byte {
+	t.Helper()
 	var buf bytes.Buffer
-	w := gzip.NewWriter(&buf)
+	w, err := gzip.NewWriterLevel(&buf, level)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := w.Write(data); err != nil {
 		t.Fatal(err)
 	}
@@ -30,6 +38,25 @@ func tailMember(t *testing.T, data []byte) []byte {
 		t.Fatal(err)
 	}
 	return buf.Bytes()
+}
+
+// End a flushed, non-final DEFLATE block with a reserved block type.
+// Leave unread bytes including a false gzip signature after the damage.
+func corruptDeflate(t *testing.T, record []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	w := gzip.NewWriter(&buf)
+	if _, err := w.Write(record[:bytes.Index(record, []byte("abcdef"))+3]); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	bad := bytes.Clone(buf.Bytes())
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return append(bad, "\x07junk\x1f\x8b\x08invalid"...)
 }
 
 func TestIncompleteTail(t *testing.T) {
@@ -51,6 +78,8 @@ func TestIncompleteTail(t *testing.T) {
 		compressed := tailMember(t, last)
 		corrupt := bytes.Clone(compressed)
 		corrupt[len(corrupt)-8] ^= 1
+		deflate := corruptDeflate(t, last)
+		warc := command != "convert arc"
 		for _, tc := range []struct {
 			name, policy        string
 			data                []byte
@@ -66,6 +95,13 @@ func TestIncompleteTail(t *testing.T) {
 			{"gzip-short", "salvage", tailMember(t, short), true, true, true, "abc"},
 			{"trailer", "salvage", compressed[:len(compressed)-3], true, true, true, "abcdef"},
 			{"non-final", "drop", append(tailMember(t, short), compressed...), true, false, false, ""},
+			{"deflate-drop", "drop", deflate, true, warc, false, ""},
+			{"deflate-reject", "reject", deflate, true, false, false, ""},
+			{"deflate-salvage", "salvage", deflate, true, false, false, ""},
+			{"deflate-middle", "drop", bytes.Join([][]byte{deflate, compressed}, nil), true, false, false, ""},
+			{"deflate-plain", "drop", bytes.Join([][]byte{deflate, last}, nil), true, false, false, ""},
+			{"checksum-drop", "drop", corrupt, true, warc, false, ""},
+			{"checksum-middle", "drop", bytes.Join([][]byte{corrupt, compressed}, nil), true, false, false, ""},
 			{"checksum", "salvage", corrupt, true, false, false, ""},
 			{"garbage", "drop", []byte("trailing junk"), false, false, false, ""},
 		} {
@@ -82,9 +118,10 @@ func TestIncompleteTail(t *testing.T) {
 				}
 				out := t.TempDir()
 				args := append(strings.Fields(command), "--one-to-one", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--incomplete-tail="+tc.policy, src)
-				err := executeCaptureCommand(t, args...)
-				if err == nil {
-					t.Fatal("expected nonzero exit")
+				log := filepath.Join(t.TempDir(), "run.log")
+				err := executeCaptureCommand(t, append(args, "--log-file", log)...)
+				if (err == nil) != tc.publish {
+					t.Fatalf("expected success=%t, got %v", tc.publish, err)
 				}
 				names, e := filepath.Glob(filepath.Join(out, "*.warc"))
 				if e != nil || (len(names) == 1) != tc.publish {
@@ -93,8 +130,25 @@ func TestIncompleteTail(t *testing.T) {
 				if !tc.publish {
 					return
 				}
-				if !strings.Contains(err.Error(), "action="+tc.policy) {
-					t.Fatalf("missing action: %v", err)
+				data, e := os.ReadFile(log)
+				if e != nil {
+					t.Fatal(e)
+				}
+				events := string(data)
+				counts := "dropped=1 salvaged=0"
+				if tc.policy == "salvage" {
+					counts = "dropped=0 salvaged=1"
+				}
+				for _, want := range []string{"level=WARN", "action=" + tc.policy, "errors=0 " + counts, "failedFiles=0"} {
+					if !strings.Contains(events, want) {
+						t.Fatalf("missing %q in %s", want, events)
+					}
+				}
+				if tc.name == "deflate-drop" || tc.name == "checksum-drop" {
+					span := fmt.Sprintf("offset=%d size=%d ", len(input)-len(tc.data), len(tc.data))
+					if !strings.Contains(events, span) || !strings.Contains(events, fmt.Sprintf("skippedBytes=%d ", len(tc.data))) {
+						t.Fatalf("missing dropped range %s in %s", span, events)
+					}
 				}
 				reader, e := gowarc.Open(names[0], gowarc.ReaderConfig{})
 				if e != nil {
@@ -138,6 +192,60 @@ func TestIncompleteTail(t *testing.T) {
 	}
 }
 
+func TestTruncatedGzipMember(t *testing.T) {
+	// Truncate inside a stored DEFLATE block. Its declared length is large
+	// enough for the decoder to consume the entire following record as data.
+	body := strings.Repeat("x", 4096)
+	member := tailMemberLevel(t, resourceWithBody(2, body), gzip.NoCompression)
+	header, _, ok := bytes.Cut(member, []byte(body))
+	if !ok {
+		t.Fatal("missing stored block")
+	}
+	first := tailMember(t, resourceWithBody(1, "first"))
+	short := append(first, member[:len(header)+3]...)
+	last := resourceWithBody(3, "last")
+	suffixes := map[string][]byte{
+		"final":  nil,
+		"gzip":   tailMember(t, last),
+		"stored": tailMemberLevel(t, last, gzip.NoCompression),
+		"plain":  last,
+	}
+	for _, command := range []string{"convert warc", "repair"} {
+		for _, policy := range []string{"drop", "salvage"} {
+			for name, suffix := range suffixes {
+				t.Run(command+"/"+policy+"/"+name, func(t *testing.T) {
+					src := filepath.Join(t.TempDir(), "input.warc.gz")
+					if err := os.WriteFile(src, bytes.Join([][]byte{short, suffix}, nil), 0600); err != nil {
+						t.Fatal(err)
+					}
+					out, log := t.TempDir(), filepath.Join(t.TempDir(), "run.log")
+					args := append(strings.Fields(command), "--one-to-one", "--compress=false", "--min-disk-free=0",
+						"--output-dir", out, "--log-file", log, "--incomplete-tail="+policy, src)
+					err := executeCaptureCommand(t, args...)
+					files, e := os.ReadDir(out)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if suffix == nil {
+						if err != nil || len(files) != 1 {
+							t.Fatalf("final member: %v, output %v", err, files)
+						}
+						return
+					}
+					want := fmt.Sprintf("offset %d", len(short))
+					if !errors.Is(err, io.ErrUnexpectedEOF) || !strings.Contains(err.Error(), want) || len(files) != 0 {
+						t.Fatalf("expected rejection at %s without output, got %v, output %v", want, err, files)
+					}
+					data, e := os.ReadFile(log)
+					if e != nil || !bytes.Contains(data, []byte("dropped=0 salvaged=0 skippedBytes=0")) {
+						t.Fatalf("unexpected recovery counters: %s, %v", data, e)
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestSharedTailRecovery(t *testing.T) {
 	for _, policy := range []string{"drop", "salvage", "invalid"} {
 		src := filepath.Join(t.TempDir(), "input.warc")
@@ -147,13 +255,13 @@ func TestSharedTailRecovery(t *testing.T) {
 		out, idx := t.TempDir(), t.TempDir()
 		err := executeCaptureCommand(t, "convert", "warc", "--one-to-one=false", "--keep-index", "--index-dir", idx, "--min-disk-free=0", "--output-dir", out, "--incomplete-tail="+policy, src)
 		files, e := os.ReadDir(out)
-		if e != nil || err == nil || (len(files) > 0) != (policy == "drop") {
+		if e != nil || (err == nil) != (policy == "drop") || (len(files) > 0) != (policy == "drop") {
 			t.Fatalf("%s output %v: %v, %v", policy, files, e, err)
 		}
 		if policy == "invalid" {
 			continue
 		}
-		if !errors.Is(err, io.ErrUnexpectedEOF) {
+		if policy == "salvage" && !errors.Is(err, io.ErrUnexpectedEOF) {
 			t.Fatalf("lost cause: %v", err)
 		}
 		checkpoints := openCommandCheckpoints(t, "convert", idx)
@@ -181,7 +289,7 @@ func TestSalvageHTTP(t *testing.T) {
 		out := t.TempDir()
 		err := executeCaptureCommand(t, "convert", "warc", "--one-to-one", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--incomplete-tail=salvage", src)
 		saved, e := os.ReadFile(filepath.Join(out, "input.warc"))
-		if err == nil || e != nil || !bytes.Contains(saved, []byte(body+"\r\n\r\n")) || !bytes.Contains(saved, []byte(id)) || !bytes.Contains(saved, []byte("WARC-Truncated: time")) || bytes.Contains(saved, []byte("WARC-Payload-Digest:")) == short {
+		if err != nil || e != nil || !bytes.Contains(saved, []byte(body+"\r\n\r\n")) || !bytes.Contains(saved, []byte(id)) || !bytes.Contains(saved, []byte("WARC-Truncated: time")) || bytes.Contains(saved, []byte("WARC-Payload-Digest:")) == short {
 			t.Fatalf("short=%t: %v, %v, %s", short, err, e, saved)
 		}
 	}
@@ -200,5 +308,23 @@ func TestSalvageRejectsAmbiguousRecord(t *testing.T) {
 		if err == nil || e != nil || len(entries) > 0 {
 			t.Fatalf("unexpected publication for %s: %v, %v, %v", header, err, e, entries)
 		}
+	}
+}
+
+func TestTailDropDoesNotHideSkippedGap(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "input.warc")
+	input := bytes.Join([][]byte{resourceBytes(1), []byte("junk"), resourceBytes(2), []byte("WARC")}, nil)
+	if err := os.WriteFile(src, input, 0600); err != nil {
+		t.Fatal(err)
+	}
+	log := filepath.Join(t.TempDir(), "run.log")
+	err := executeCaptureCommand(t, "convert", "warc", "--one-to-one", "--min-disk-free=0", "--output-dir", t.TempDir(), "--log-file", log, "--force", "--incomplete-tail=drop", src)
+	var gap *gowarc.SkippedBytesError
+	if !errors.As(err, &gap) || gap.Count != 4 {
+		t.Fatalf("expected skipped gap, got %v", err)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil || !bytes.Contains(data, []byte("errors=1 dropped=1 salvaged=0 skippedBytes=8 ")) {
+		t.Fatalf("unexpected recovery totals: %v %s", err, data)
 	}
 }

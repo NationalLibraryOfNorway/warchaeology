@@ -2,6 +2,48 @@
 title: Migration notes
 ---
 
+## Upgrading from v8 to v9.0.0
+
+### Update the Go module path
+
+Change imports from `github.com/nationallibraryofnorway/warchaeology/v8`
+to `github.com/nationallibraryofnorway/warchaeology/v9`. Replace the v8
+requirement in `go.mod` with
+`github.com/nationallibraryofnorway/warchaeology/v9 v9.0.0` and run
+`go mod tidy`.
+
+### Choose an output version
+
+`warc convert warc` now defaults to `--warc-version=preserve`, including
+when using the deprecated `--repair` flag. Mixed inputs retain each record's
+1.0 or 1.1 version. Generated records without a source use 1.1.
+Specify `--warc-version=1.1` to keep the v8 conversion default.
+`warc repair` already defaults to preservation. ARC and NEDLIB conversion
+still default to 1.1.
+
+With `--keep-index`, `warc convert warc` checks the requested version
+against the saved checkpoint. Use a fresh index and output directory when
+switching between `preserve`, `1.0` and `1.1`, or when resuming a v8 conversion
+whose checkpoint omitted the output version.
+
+### Check recovery warnings in automated workflows
+
+In v8, a successful tail drop or salvage returned 1. In v9, `warc repair`,
+`warc convert warc` and `warc convert arc` log the action at WARN and return
+0 if there are no other errors. Successful actions no longer contribute to
+the error totals or the close-input hook's `WARC_ERROR_COUNT`. Recovered
+inputs still receive no clean checkpoint.
+
+If your workflow uses exit status to detect lost records, keep the default
+`--incomplete-tail=reject` or inspect the `dropped`, `salvaged` and
+`skippedBytes` summary counters. Skipped gaps under `--force`, unresolved
+validation errors and processing failures still return 1.
+
+For record-aligned gzip WARCs, `drop` can now discard a final member with
+corrupt DEFLATE data or a failed trailer checksum. Review the
+[final member checks](./archive-inputs.md#example-of-a-corrupt-final-gzip-member)
+before enabling this policy.
+
 ## Upgrading from v7 to v8.0.0
 
 ### Update Go dependencies and callers

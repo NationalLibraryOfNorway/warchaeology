@@ -20,13 +20,13 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/wacz"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/zipfs"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/wacz"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/zipfs"
 	"github.com/spf13/afero"
 )
 

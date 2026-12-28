@@ -10,17 +10,17 @@ import (
 	"os"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/arcreader"
-	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/version"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v9/arcreader"
+	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -243,8 +243,8 @@ func (o *ConvertArcOptions) Run(ctx context.Context) error {
 	return runner.Run(ctx, o.Paths, o.handleFile)
 }
 
-func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileName string, getWriter conversion.GetWriter) (result stat.Result, resultErr error) {
-	result = stat.NewResult(fileName)
+func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileName string, getWriter conversion.GetWriter) (_ stat.Result, resultErr error) {
+	result := &conversion.Result{Result: stat.NewResult(fileName)}
 
 	arcFileReader, err := arcreader.NewArcFileReader(fs, fileName, 0, o.WarcRecordOptions...)
 	if err != nil {

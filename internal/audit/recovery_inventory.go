@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

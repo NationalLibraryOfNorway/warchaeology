@@ -8,6 +8,9 @@ The executable is named `warc`.
 
 ## Choose a command
 
+[Compare what each command changes](./guides/command-effects.md), including WARC versions,
+digests, compression and index data.
+
 | Command | Operator’s question | Result |
 |---|---|---|
 | `warc validate` | Do these WARC files pass record validation? | Reports validation findings. |

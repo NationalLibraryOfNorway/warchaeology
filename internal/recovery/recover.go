@@ -15,13 +15,13 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/publication"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcdigest"
 )
 
 type Options struct {

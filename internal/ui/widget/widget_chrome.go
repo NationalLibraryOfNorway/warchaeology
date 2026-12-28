@@ -10,7 +10,7 @@ import (
 
 	"github.com/awesome-gocui/gocui"
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/ui/model"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/ui/model"
 )
 
 type ChromeWidget struct {

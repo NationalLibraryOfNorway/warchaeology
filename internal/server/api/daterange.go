@@ -8,7 +8,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
 )
 
 type DateRange struct {

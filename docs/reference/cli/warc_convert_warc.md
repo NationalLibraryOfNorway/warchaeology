@@ -8,6 +8,9 @@ Rewrite WARCs with different output settings
 ### Synopsis
 
 Rewrite WARC files with the selected output settings, including compression.
+Preserve each source record's WARC version by default, including mixed
+1.0 and 1.1 inputs. Generated records without a source use 1.1 in preserve
+mode. Use --warc-version=1.1 or --warc-version=1.0 to force a version.
 
 ```
 warc convert warc FILE/DIR ... [flags]
@@ -41,7 +44,7 @@ warc convert warc FILE/DIR ... [flags]
       --flush[=true|false]               sync each WARC file to disk after every record
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
   -h, --help[=true|false]                help for warc
-      --incomplete-tail string           handle confirmed final truncation (reject, drop, salvage) (default "reject")
+      --incomplete-tail string           handle a damaged final record (reject, drop, salvage). Successful drop or salvage warns and exits 0 unless other errors occur (default "reject")
       --index-dir string                 directory used to store index data (default "/home/vscode/.cache/warchaeology/warc")
   -i, --input-file string                input filesystem source; default is the local OS filesystem
                                          Legal values:
@@ -85,7 +88,7 @@ warc convert warc FILE/DIR ... [flags]
       --suffixes strings                 only process files with these suffixes (default [.warc,.warc.gz])
   -s, --symlinks[=true|false]            follow symbolic links while walking
       --tmp-dir string                   directory used for temporary files (default "/tmp")
-      --warc-version string              WARC version used for generated files (default "1.1")
+      --warc-version string              preserve each record's WARC version or force 1.0 or 1.1 (default "preserve")
 ```
 
 ### Options inherited from parent commands

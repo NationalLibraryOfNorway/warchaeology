@@ -8,9 +8,9 @@ package audit_test
 import (
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warctest"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warctest"
 )
 
 func TestLargeFilesReopenAuditInventory(t *testing.T) {

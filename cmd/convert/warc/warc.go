@@ -11,15 +11,15 @@ import (
 	"slices"
 
 	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v8/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v8/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 )
@@ -145,7 +145,7 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 
 	o := &ConvertWarcOptions{
 		Repair:             f.RepairFlags.Enabled(),
-		preserveVersion:    standalone && f.WarcWriterConfigFlags.WarcVersion() == "preserve",
+		preserveVersion:    f.WarcWriterConfigFlags.WarcVersion() == "preserve",
 		only:               only,
 		standalone:         standalone,
 		tail:               tail,
@@ -186,6 +186,8 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 		}
 	} else if o.Repair {
 		o.readProfile += fmt.Sprintf(";repair-policy=2;version=%s;legacy=false", f.WarcWriterConfigFlags.WarcVersion())
+	} else {
+		o.readProfile += ";version=" + f.WarcWriterConfigFlags.WarcVersion()
 	}
 	if tail == conversion.Salvage {
 		o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithPartialRecords())
@@ -250,7 +252,10 @@ func newConversion(standalone bool) *cobra.Command {
 		ValidArgsFunction: flag.SuffixCompletionFn,
 	}
 
-	cmd.Long = "Rewrite WARC files with the selected output settings, including compression."
+	cmd.Long = `Rewrite WARC files with the selected output settings, including compression.
+Preserve each source record's WARC version by default, including mixed
+1.0 and 1.1 inputs. Generated records without a source use 1.1 in preserve
+mode. Use --warc-version=1.1 or --warc-version=1.0 to force a version.`
 	if standalone {
 		cmd.Use = "repair FILE/DIR ..."
 		cmd.Short = "Correct records using their own bytes"
@@ -302,7 +307,7 @@ func (o *ConvertWarcOptions) Run(ctx context.Context) error {
 	return runner.Run(ctx, o.Paths, o.handleFile)
 }
 
-func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter) (result stat.Result, resultErr error) {
+func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter) (_ stat.Result, resultErr error) {
 	file, err := fs.Open(path)
 	if err != nil {
 		return nil, err
@@ -316,9 +321,12 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 
 	var writer warcwriterconfig.Writer
 
-	result = stat.NewResult(path)
+	result := &conversion.Result{Result: stat.NewResult(path)}
 
 	recovery := conversion.Recovery{Format: "WARC", Policy: o.tail, Builder: o.builderOptions, Repair: o.Repair, PreserveVersion: o.preserveVersion, DeferFallback: o.standalone}
+	if !o.SequentialGzip {
+		recovery.AlignedWARC = file
+	}
 	warnedRevisit := false
 	raw := recovery.Records(ctx, warcFileReader.Records(), path, result)
 	records := warc.Compose(raw, nil, o.RecordNum, o.RecordCount)
@@ -348,7 +356,7 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 				return result, errors.Join(warc.ErrorFrom(record, err), record.Close())
 			}
 		}
-		err = o.handleRecord(writer, record, result, recovery.Salvaged)
+		err = o.handleRecord(writer, record, result, result.Tail == conversion.Salvage)
 		if err != nil {
 			return result, warc.ErrorFrom(record, err)
 		}
