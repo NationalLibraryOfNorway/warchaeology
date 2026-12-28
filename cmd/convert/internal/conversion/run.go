@@ -93,16 +93,16 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 				// A preserved record can be written despite a failed repair.
 				failedFiles++
 			}
-			for _, issue := range result.Errors() {
-				if finding, ok := issue.(*recoveryFinding); ok {
-					skippedBytes += finding.skipped
-					switch finding.action {
-					case Drop:
-						dropped++
-					case Salvage:
-						salvaged++
-					}
+			if res, ok := result.(*Result); ok {
+				skippedBytes += res.skippedBytes
+				switch res.Tail {
+				case Drop:
+					dropped++
+				case Salvage:
+					salvaged++
 				}
+			}
+			for _, issue := range result.Errors() {
 				slog.Error("Conversion error", "path", path, "error", issue)
 				if processingErr == nil || diskspace.Exhausted(issue) {
 					processingErr = fmt.Errorf("%s: %w", path, issue)

@@ -243,8 +243,8 @@ func (o *ConvertArcOptions) Run(ctx context.Context) error {
 	return runner.Run(ctx, o.Paths, o.handleFile)
 }
 
-func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileName string, getWriter conversion.GetWriter) (result stat.Result, resultErr error) {
-	result = stat.NewResult(fileName)
+func (o *ConvertArcOptions) handleFile(ctx context.Context, fs afero.Fs, fileName string, getWriter conversion.GetWriter) (_ stat.Result, resultErr error) {
+	result := &conversion.Result{Result: stat.NewResult(fileName)}
 
 	arcFileReader, err := arcreader.NewArcFileReader(fs, fileName, 0, o.WarcRecordOptions...)
 	if err != nil {

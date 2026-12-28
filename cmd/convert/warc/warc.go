@@ -302,7 +302,7 @@ func (o *ConvertWarcOptions) Run(ctx context.Context) error {
 	return runner.Run(ctx, o.Paths, o.handleFile)
 }
 
-func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter) (result stat.Result, resultErr error) {
+func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter) (_ stat.Result, resultErr error) {
 	file, err := fs.Open(path)
 	if err != nil {
 		return nil, err
@@ -316,9 +316,12 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 
 	var writer warcwriterconfig.Writer
 
-	result = stat.NewResult(path)
+	result := &conversion.Result{Result: stat.NewResult(path)}
 
 	recovery := conversion.Recovery{Format: "WARC", Policy: o.tail, Builder: o.builderOptions, Repair: o.Repair, PreserveVersion: o.preserveVersion, DeferFallback: o.standalone}
+	if !o.SequentialGzip {
+		recovery.AlignedWARC = file
+	}
 	warnedRevisit := false
 	raw := recovery.Records(ctx, warcFileReader.Records(), path, result)
 	records := warc.Compose(raw, nil, o.RecordNum, o.RecordCount)
@@ -348,7 +351,7 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 				return result, errors.Join(warc.ErrorFrom(record, err), record.Close())
 			}
 		}
-		err = o.handleRecord(writer, record, result, recovery.Salvaged)
+		err = o.handleRecord(writer, record, result, result.Tail == conversion.Salvage)
 		if err != nil {
 			return result, warc.ErrorFrom(record, err)
 		}

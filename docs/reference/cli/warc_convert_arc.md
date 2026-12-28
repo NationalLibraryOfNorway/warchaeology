@@ -36,7 +36,7 @@ warc convert arc FILE/DIR ... [flags]
       --file-size string                 maximum size of each WARC output file (default "1GB")
       --flush[=true|false]               sync each WARC file to disk after every record
   -h, --help[=true|false]                help for arc
-      --incomplete-tail string           handle confirmed final truncation (reject, drop, salvage) (default "reject")
+      --incomplete-tail string           handle a damaged final record (reject, drop, salvage). Successful drop or salvage warns and exits 0 unless other errors occur (default "reject")
       --index-dir string                 directory used to store index data (default "/home/vscode/.cache/warchaeology/arc")
   -i, --input-file string                input filesystem source; default is the local OS filesystem
                                          Legal values:

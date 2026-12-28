@@ -2,6 +2,26 @@
 title: Migration notes
 ---
 
+## Upgrading from v8 to v9.0.0
+
+### Check recovery warnings in automated workflows
+
+In v8, a successful tail drop or salvage returned 1. In v9, `warc repair`,
+`warc convert warc` and `warc convert arc` log the action at WARN and return
+0 if there are no other errors. Successful actions no longer contribute to
+the error totals or the close-input hook's `WARC_ERROR_COUNT`. Recovered
+inputs still receive no clean checkpoint.
+
+If your workflow uses exit status to detect lost records, keep the default
+`--incomplete-tail=reject` or inspect the `dropped`, `salvaged` and
+`skippedBytes` summary counters. Skipped gaps under `--force`, unresolved
+validation errors and processing failures still return 1.
+
+For record-aligned gzip WARCs, `drop` can now discard a final member with
+corrupt DEFLATE data or a failed trailer checksum. Review the
+[final member checks](./archive-inputs.md#example-of-a-corrupt-final-gzip-member)
+before enabling this policy.
+
 ## Upgrading from v7 to v8.0.0
 
 ### Update Go dependencies and callers
