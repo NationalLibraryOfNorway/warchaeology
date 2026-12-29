@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 // ReadError gives CLI users a way to make a shared gzip member seekable.

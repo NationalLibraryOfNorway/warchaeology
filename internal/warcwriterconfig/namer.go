@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 // IdentityBase returns the input name without its archive and compression suffixes.

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	auditcmd "github.com/nationallibraryofnorway/warchaeology/v9/cmd/audit"
 	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/cmdtest"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/audit"

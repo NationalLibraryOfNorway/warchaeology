@@ -15,7 +15,7 @@ import (
 	"testing/iotest"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"

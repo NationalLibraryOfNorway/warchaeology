@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	indexcmd "github.com/nationallibraryofnorway/warchaeology/v9/cmd/index"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/schema"

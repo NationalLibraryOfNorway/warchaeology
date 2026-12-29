@@ -9,9 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"slices"
-	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
@@ -28,11 +27,8 @@ func (o *ConvertWarcOptions) configureRepair(base []gowarc.WarcRecordOption) {
 	o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithFixSyntaxErrors(false), gowarc.WithFixWarcFieldsBlockErrors(false))
 }
 
-// gowarc 6.1 only identifies corrected syntax via RepairedError. When
-// reading without fixes, accept just the two WARC header CRLF diagnostics.
 func headerLineEnding(e *gowarc.SyntaxError) bool {
-	return e.Wrapped == nil && (e.Msg == "missing carriage return" ||
-		e.Line == 1 && strings.HasPrefix(e.Msg, "missing carriage return on line "))
+	return e.Kind == gowarc.MissingCR && (e.Location == gowarc.OuterHeader || e.Location == gowarc.VersionLine)
 }
 
 var errBlockCopy = errors.New("failed to copy retained WARC block")
@@ -86,13 +82,13 @@ func rawFinding(r gowarc.WarcRecord, findings []error) error {
 // Compare typed validation evidence across passes. Each input finding can
 // account for at most one output finding, including repeated header fields.
 func sameFinding(a, b error) bool {
-	if _, ok := errors.AsType[*gowarc.RawBlockFallbackError](a); ok {
-		_, match := errors.AsType[*gowarc.RawBlockFallbackError](b)
-		return match
+	if x, ok := errors.AsType[*gowarc.RawBlockFallbackError](a); ok {
+		y, match := errors.AsType[*gowarc.RawBlockFallbackError](b)
+		return match && x.Content == y.Content && x.Kind == y.Kind
 	}
 	if x, ok := errors.AsType[*gowarc.HeaderFieldError](a); ok {
 		y, match := errors.AsType[*gowarc.HeaderFieldError](b)
-		return match && *x == *y
+		return match && x.FieldName == y.FieldName && x.Kind == y.Kind && x.Msg == y.Msg
 	}
 	if x, ok := errors.AsType[*gowarc.DigestError](a); ok {
 		y, match := errors.AsType[*gowarc.DigestError](b)

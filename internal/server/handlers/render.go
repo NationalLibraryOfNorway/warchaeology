@@ -9,7 +9,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 // RenderRecord renders gowarc.WarcRecord rec as a binary stream.

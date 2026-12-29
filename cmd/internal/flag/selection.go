@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -133,12 +133,10 @@ func (s RepairSelection) Classify(r gowarc.WarcRecord, err error) gowarc.RepairC
 		if strings.HasPrefix(strings.ToLower(h.Get(gowarc.ContentType)), gowarc.ApplicationWarcFields) {
 			return gowarc.RepairWarcFields
 		}
-		// gowarc 6.1 keeps the HTTP terminator sentinel private. Other
-		// HTTP parse failures (including invalid URIs) must stay raw.
-		if s.Has(gowarc.RepairSyntax) && e.Err != nil && e.Err.Error() == "missing line separator at end of http headers" {
+		if s.Has(gowarc.RepairSyntax) && e.Kind == gowarc.MissingTerminator {
 			return gowarc.RepairSyntax
 		}
-		if !h.Has(gowarc.WarcSegmentNumber) && r.Type() != gowarc.Revisit {
+		if !h.Has(gowarc.WarcSegmentNumber) && r.Type() != gowarc.Revisit && r.Type() != gowarc.Continuation {
 			if !h.Has(gowarc.WarcPayloadDigest) {
 				if s.Has(gowarc.RepairMissingDigests) {
 					return gowarc.RepairMissingDigests
@@ -155,8 +153,7 @@ func (s RepairSelection) Classify(r gowarc.WarcRecord, err error) gowarc.RepairC
 	case *gowarc.ContentLengthError:
 		return gowarc.RepairContentLength
 	case *gowarc.HeaderFieldError:
-		// gowarc 6.1 reports missing required fields without a FieldName.
-		if !h.Has(gowarc.WarcRecordID) && e.FieldName == "" && e.Msg == "missing required field: "+gowarc.WarcRecordID {
+		if !h.Has(gowarc.WarcRecordID) && e.FieldName == gowarc.WarcRecordID && e.Kind == gowarc.MissingRequiredField {
 			return gowarc.RepairMissingRecordID
 		}
 		if e.FieldName == gowarc.WarcBlockDigest || e.FieldName == gowarc.WarcPayloadDigest {

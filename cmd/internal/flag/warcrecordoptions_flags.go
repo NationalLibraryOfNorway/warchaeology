@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"

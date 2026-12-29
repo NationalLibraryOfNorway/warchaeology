@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/arcreader"
 	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"

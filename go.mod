@@ -10,7 +10,7 @@ require (
 	github.com/dgraph-io/badger/v4 v4.9.6
 	github.com/julienschmidt/httprouter v1.3.0
 	github.com/klauspost/compress v1.21.0
-	github.com/nationallibraryofnorway/gowarc/v6 v6.1.0
+	github.com/nationallibraryofnorway/gowarc/v7 v7.0.0
 	github.com/nationallibraryofnorway/whatwg-url v0.9.2
 	github.com/spf13/afero v1.16.1
 	github.com/spf13/cobra v1.10.2
@@ -25,8 +25,8 @@ require (
 )
 
 require (
-	github.com/RoaringBitmap/roaring/v2 v2.34.0 // indirect
-	github.com/bits-and-blooms/bitset v1.30.1 // indirect
+	github.com/RoaringBitmap/roaring/v2 v2.37.0 // indirect
+	github.com/bits-and-blooms/bitset v1.30.3 // indirect
 	github.com/blevesearch/bleve_index_api v1.4.1 // indirect
 	github.com/blevesearch/geo v0.2.8 // indirect
 	github.com/blevesearch/go-faiss v1.1.5 // indirect

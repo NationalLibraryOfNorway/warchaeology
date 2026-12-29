@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 // RecordFingerprint hashes the WARC version, headers and complete raw block.

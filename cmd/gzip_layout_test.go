@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 func gzipFixture(t *testing.T, members ...[]byte) string {

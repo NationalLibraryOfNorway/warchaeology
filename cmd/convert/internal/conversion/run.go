@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/diskspace"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"

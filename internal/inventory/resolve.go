@@ -12,7 +12,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcdigest"

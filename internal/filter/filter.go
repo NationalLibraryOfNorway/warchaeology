@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 type RecordFilter struct {

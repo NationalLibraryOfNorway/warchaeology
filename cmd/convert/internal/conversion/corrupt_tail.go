@@ -13,7 +13,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 // Only accept direct decoder failures. In particular, a joined close or

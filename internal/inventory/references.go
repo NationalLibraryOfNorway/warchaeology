@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/badgeropts"
 )
 
@@ -307,8 +307,7 @@ func ReferenceFramingError(rec gowarc.Record) error {
 			if field.FieldName == gowarc.ContentLength {
 				return warning
 			}
-		} else if strings.Contains(warning.Error(), "end of record marker") {
-			// Header-only reads can report delimiter defects as untyped warnings.
+		} else if framing, ok := errors.AsType[*gowarc.RecordFramingError](warning); ok && framing.Stage == gowarc.RecordTerminator {
 			return warning
 		}
 	}

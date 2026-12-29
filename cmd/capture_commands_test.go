@@ -27,7 +27,7 @@ import (
 	"time"
 
 	"github.com/julienschmidt/httprouter"
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/redupe"
 	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/validate"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"

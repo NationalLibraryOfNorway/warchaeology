@@ -20,7 +20,7 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/inventory"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/publication"

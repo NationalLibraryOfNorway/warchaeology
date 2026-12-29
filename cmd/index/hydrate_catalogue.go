@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"

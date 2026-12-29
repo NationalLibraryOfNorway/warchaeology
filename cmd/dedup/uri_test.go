@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
