@@ -38,6 +38,23 @@ func TestScanCorruptTail(t *testing.T) {
 	}
 }
 
+func TestScanCorruptTailProbeCloseError(t *testing.T) {
+	// A non-final stored block yields five bytes before the invalid block
+	// type. ReadFull succeeds, leaving Close to report the corruption.
+	const header = gzipSignature + "\x00\x00\x00\x00\x00\x00\xff"
+	const block = "\x00\x05\x00\xfa\xff"
+	data := gzipSignature + header + block + "other" + "\x07"
+	end, err := scanCorruptTail(t.Context(), strings.NewReader(data), 0)
+	if err != nil || end != int64(len(data)) {
+		t.Fatalf("false gzip signature: end=%d err=%v", end, err)
+	}
+
+	damaged := header + block + warcSignature + "\x07"
+	if found, err := gzipWARCAt(strings.NewReader(damaged), 0); !found && err == nil {
+		t.Fatal("ignored a later damaged WARC member")
+	}
+}
+
 func TestVerifyIncompleteTail(t *testing.T) {
 	rec := gowarc.Record{Position: gowarc.Position{Space: gowarc.Physical, Size: 20}}
 	src := failedTailRead{io.ErrClosedPipe}
