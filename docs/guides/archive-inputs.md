@@ -77,10 +77,108 @@ Build fresh indexes against the recompressed files.
 
 ## Read damaged WARC files
 
-When an embedded HTTP message cannot be parsed but its WARC block is complete,
-`validate` reports a finding, continues scanning and exits nonzero. `convert warc`
-and `dedup` preserve the bytes and issue a warning. Independent validation
-errors still count. `repair` reports the defect even when it can write the block.
+Normal validation checks the WARC container, core headers and applicable
+digests. If a complete block contains malformed HTTP or an unsupported
+charset in embedded WARC fields, the reader retains its bytes. Validation,
+repair, WARC conversion and deduplication warn and continue. Independent
+errors still fail validation, including a block digest mismatch on the
+same record, skipped bytes and truncation.
+
+| | `--lenient` | Default | `--strict` |
+| --- | --- | --- | --- |
+| Primary purpose | Best-effort reading | Archival preservation | Specification conformance |
+| Core WARC header requirements | Reduced checks | Required | Required |
+| Record-specific metadata defects | Reduced checks | Warning | Error |
+| Embedded content defects | Warning when detected | Warning | Error |
+| Integrity verification | Reduced | Full where applicable | Full where applicable |
+| Digest mismatch | May go undetected | Error | Error |
+| Record framing | Reduced checks | Required | Required |
+| Stop at first validation failure | No | No | Yes |
+
+- Core headers are `WARC-Type`, `WARC-Record-ID`, `WARC-Date` and `Content-Length`.
+- Warnings alone return exit status `0`. Validation errors and incomplete scans return `1`.
+
+A malformed HTTP `Content-Length` inside the capture is different from the
+WARC `Content-Length` needed to locate the next record. Missing or invalid
+outer headers remain subject to WARC validation. An unsupported charset in
+the outer header does not qualify for the embedded content exception.
+
+### Migrate a collection with known defects
+
+Use normal validation before and after each transformation. Repair files
+with correctable errors separately and revalidate before promoting them.
+A failed command may already have written output. Investigate failures
+before continuing. In particular, replacing a mismatched digest cannot
+establish whether the capture originally contained the current bytes.
+
+For normal validation, repair, WARC conversion and deduplication, each
+record needs a supported WARC version, safe framing, a complete block and
+exactly one usable value for each of `WARC-Type`, `WARC-Record-ID`,
+`WARC-Date` and `Content-Length`. Repair can generate an absent record ID.
+Unsafe outer header syntax and malformed, duplicate or unsupported digest
+labels remain errors. A valid extension type keeps its original token.
+
+Descriptive and relationship defects produce warnings. These include missing,
+invalid or duplicate targets, prohibited metadata, a missing recommended
+content type and incomplete revisit or segmentation metadata. A revisit
+missing its required payload digest can be retained. An invalid digest
+label still fails. Use `--strict` when these defects must stop the run.
+
+For a file with a missing target and no other errors, use fresh directories
+and stop if any command fails.
+
+```sh
+set -e
+mkdir repaired deduplicated
+warc validate input.warc.gz
+warc repair --one-to-one --output-dir repaired input.warc.gz
+warc validate repaired/
+warc dedup --output-dir deduplicated repaired/
+warc validate --recursive deduplicated/
+```
+
+The original target defect remains visible on revalidation. URL indexing
+skips missing, invalid and ambiguous targets. Deduplication copies records
+with outstanding findings without adding digests, registering them as donors
+or replacing them with revisits. Preserving a record does not establish that
+a revisit or segmented payload can be reconstructed. Check relationships
+separately with [collection audit](./dedup-audit.md).
+
+### Interpret warnings and changes
+
+Use `--log-format=json` and group validation warnings by `category`.
+Examples include `embedded-http-request`, `embedded-http-response`,
+`embedded-warc-fields`, `warc-metadata`, `record-relationship`,
+`unknown-record-type` and `unverified-payload-digest`.
+A stored payload digest that cannot be verified because the block is raw
+generates a separate warning. A computed mismatch remains an error during
+validation. The `--legacy-chunked-digest` exception requires a verified
+historical match.
+
+The `warnings` count covers validation warnings. `metadataWarnings` includes
+extension types and `relationshipWarnings` counts relationship findings.
+Header warnings include the field, reason and record ID for investigation.
+`rawBlocks` counts retained blocks and `unverifiedPayloadDigests` counts applicable labels on those
+blocks. One block can produce both warnings. Repair actions and explicit
+tail recovery have separate counters. Compare findings between stages
+using record identity where available, since offsets may change.
+
+For retained blocks and requested embedded edits, normal `warc repair`
+logs a `Repair block comparison` at INFO with the source offset,
+`blockChanged`, `originalBytes`, `outputBytes`, `originalSHA256` and
+`outputSHA256`. These describe the original content block and the block
+passed to the writer. They exclude the outer WARC header, record separators
+and gzip framing. A new block digest header can therefore count as a
+repair even when `blockChanged=false`. Validate the published output too.
+
+Default repair retains the original embedded bytes, including undecodable
+fields. Explicit `--only=warc-fields` allows inserting missing carriage
+returns before line feeds. Explicit `--only=syntax` allows appending the
+missing HTTP header terminator. Repair rejects edits that would also
+change field values or whitespace. An explicit request for an unavailable
+payload digest also fails.
+
+### Inspect retained records
 
 Use `cat` to copy a complete record. Requesting a decoded payload or protocol
 header fails if that representation is unavailable. `ls` reads just the WARC
