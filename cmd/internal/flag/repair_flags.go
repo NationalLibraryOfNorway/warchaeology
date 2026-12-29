@@ -46,11 +46,12 @@ func (r RepairFlags) ToWarcRecordOptions() []gowarc.WarcRecordOption {
 		gowarc.WithSyntaxErrorPolicy(gowarc.ErrWarn),
 		gowarc.WithSpecViolationPolicy(gowarc.ErrWarn),
 		gowarc.WithAddMissingDigest(true),
-		gowarc.WithFixSyntaxErrors(true),
+		// Embedded edits require an explicit selection and a verified candidate.
+		gowarc.WithFixSyntaxErrors(false),
 		gowarc.WithFixDigest(true),
 		gowarc.WithAddMissingContentLength(true),
 		gowarc.WithAddMissingRecordId(true),
 		gowarc.WithFixContentLength(true),
-		gowarc.WithFixWarcFieldsBlockErrors(true),
+		gowarc.WithFixWarcFieldsBlockErrors(false),
 	}
 }

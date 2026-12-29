@@ -91,7 +91,7 @@ func TestCompleteMalformedHTTP(t *testing.T) {
 		out := t.TempDir()
 		args := append(strings.Fields(command), "--one-to-one", "--compress=false", "--min-disk-free=0", "--output-dir", out, src)
 		err := executeCaptureCommand(t, args...)
-		if (err != nil) != (command == "repair") {
+		if err != nil {
 			t.Fatalf("%s: %v", command, err)
 		}
 		data, err := os.ReadFile(filepath.Join(out, "input.warc"))

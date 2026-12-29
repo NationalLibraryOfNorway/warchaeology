@@ -49,7 +49,6 @@ type Recovery struct {
 	Format          string
 	Policy          TailPolicy
 	Builder         []gowarc.WarcRecordOption
-	Repair          bool
 	PreserveVersion bool
 	DeferFallback   bool
 }
@@ -79,7 +78,7 @@ func (o RunOptions) publishable(r stat.Result) bool {
 
 func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, error], path string, result *Result) iter.Seq2[gowarc.Record, error] {
 	warn := warc.LogRecovery(path)
-	report := func(_ gowarc.Record, finding error) {
+	report := func(rec gowarc.Record, finding error) {
 		if gap, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
 			result.gaps++
 			result.skippedBytes += gap.Count
@@ -87,10 +86,8 @@ func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, e
 		} else if r.DeferFallback {
 			// Classify raw block findings after record selection.
 			return
-		} else if r.Repair {
-			result.AddError(finding)
 		} else {
-			warn(finding)
+			warc.ReportRecovery(rec, result, finding)
 		}
 	}
 	return warc.ProcessRecords(ctx, input, report, func(rec gowarc.Record, cause error) (gowarc.WarcRecord, error) {

@@ -24,6 +24,7 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
 	"github.com/nationallibraryofnorway/warchaeology/v9/internal/workerpool"
 	"github.com/spf13/afero"
@@ -103,7 +104,11 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 				}
 			}
 			for _, issue := range result.Errors() {
-				slog.Error("Conversion error", "path", path, "error", issue)
+				if recordErr, ok := errors.AsType[warc.RecordError](issue); ok {
+					slog.Error("Conversion error", "path", path, "error", issue, recordErr.DiagnosticAttrs(), recordErr.OffsetAttr())
+				} else {
+					slog.Error("Conversion error", "path", path, "error", issue)
+				}
 				if processingErr == nil || diskspace.Exhausted(issue) {
 					processingErr = fmt.Errorf("%s: %w", path, issue)
 				}
@@ -118,7 +123,7 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 			} else if completed.cached {
 				message = "Skipped already converted file"
 			}
-			slog.Info(message, "path", path, "records", result.Records(), "errors", result.ErrorCount(), "repaired", result.Repaired(), "legacyChunkedDigests", result.Legacy())
+			slog.Info(message, "path", path, "records", result.Records(), "errors", result.ErrorCount(), result.WarningCounts().WarningAttrs(), "repaired", result.Repaired(), "legacyChunkedDigests", result.Legacy())
 			if completed.key != "" {
 				pending[completed.key] = completed
 			}
@@ -130,6 +135,7 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 	pool.CloseWait()
 	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors,
 		"dropped", dropped, "salvaged", salvaged, "skippedBytes", skippedBytes, "failedFiles", failedFiles,
+		stats.WarningAttrs(),
 		"repaired", stats.Repaired, "legacyChunkedDigests", stats.Legacy, "repairs", stats.Repairs,
 		"dependentRepairs", stats.DependentRepairs, "unselected", stats.Unselected, "categories", stats.Categories)
 	if stats.Errors > 0 && processingErr == nil {

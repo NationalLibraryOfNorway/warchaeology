@@ -137,6 +137,11 @@ func restoreHeader(rec gowarc.Record) []error {
 }
 
 func (o *ConvertWarcOptions) needsBlockEdit(rec gowarc.Record) bool {
+	// Unrestricted repair preserves captured content. Editing a retained
+	// block requires an explicit request for that category.
+	if len(o.only) == 0 {
+		return false
+	}
 	for _, issue := range rec.Validation {
 		if _, ok := issue.(*gowarc.RawBlockFallbackError); !ok {
 			continue
@@ -176,6 +181,9 @@ func (o *ConvertWarcOptions) stageBlock(rec gowarc.Record, prior []error) (outpu
 	if rawFinding(verified, remaining) != nil {
 		return nil, nil, errors.Join(errors.New("repaired block failed to parse"), verified.Close())
 	}
+	if err := verifyLineEdit(original, verified, o.only.Classify(original, rawFinding(original, rec.Validation)) == gowarc.RepairWarcFields); err != nil {
+		return nil, nil, errors.Join(err, verified.Close())
+	}
 	unmatched := slices.Clone(prior)
 	for _, issue := range remaining {
 		if !consumeFinding(unmatched, issue) {
@@ -201,6 +209,15 @@ func (o *ConvertWarcOptions) stageBlock(rec gowarc.Record, prior []error) (outpu
 
 func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowarc.Record, result stat.Result) (retErr error) {
 	output, findings := rec.WarcRecord, rec.Validation
+	retained := rawFinding(output, findings) != nil
+	var before blockFingerprint
+	if retained {
+		var err error
+		before, err = fingerprint(output)
+		if err != nil {
+			return err
+		}
+	}
 	var corrections []*gowarc.RepairedError
 	for _, issue := range findings {
 		if syntax, ok := issue.(*gowarc.SyntaxError); ok {
@@ -214,7 +231,8 @@ func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowar
 			}
 		}
 	}
-	if o.needsBlockEdit(rec) {
+	editBlock := o.needsBlockEdit(rec)
+	if editBlock {
 		findings = restoreHeader(rec)
 		verified, actions, err := o.stageBlock(rec, findings)
 		if verified != nil {
@@ -257,21 +275,34 @@ func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowar
 		if !o.only.Has(category) {
 			result.RepairCounts().Unselected++
 		}
-		result.AddError(warc.ErrorFrom(rec, issue))
+		o.policy.Report(rec, result, warc.ErrorFrom(rec, issue))
 	}
 	if issue := rawFinding(output, findings); issue != nil {
 		selected := o.only.Has(o.only.Classify(output, issue))
 		if len(o.only) > 0 && !selected {
 			result.RepairCounts().Unselected++
 		}
-		if (!selected || len(o.only) == 0) && output.Type() == gowarc.Request && warc.UnparsedHTTP(output) {
-			warc.LogRecovery(result.Name())(warc.ErrorFrom(rec, issue))
-		} else {
-			result.AddError(warc.ErrorFrom(rec, issue))
+		warc.ReportRecovery(rec, result, warc.ErrorFrom(rec, issue))
+		if len(o.only) > 0 && selected && !editBlock {
+			result.AddError(warc.ErrorFrom(rec, fmt.Errorf("requested %s requires an unavailable payload", o.only.Classify(output, issue))))
+		}
+	}
+	var after blockFingerprint
+	if retained {
+		var err error
+		after, err = fingerprint(output)
+		if err != nil {
+			return err
+		}
+		if !editBlock && before != after {
+			return errors.New("unexpected change to retained block")
 		}
 	}
 	if err := conversion.WriteRecord(writer, output, result); err != nil {
 		return err
+	}
+	if retained {
+		logBlock(rec, result.Name(), before, after)
 	}
 	reportCorrections(rec, result, corrections)
 	return nil
