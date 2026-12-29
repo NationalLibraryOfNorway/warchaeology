@@ -75,14 +75,17 @@ func TestCompleteMalformedHTTP(t *testing.T) {
 			t.Fatalf("unverified %s in %s", key, rows[0])
 		}
 	}
+	if err := executeCaptureCommand(t, "validate", "--strict", src); err == nil {
+		t.Fatal("strict validation missed malformed HTTP")
+	}
 	idx := t.TempDir()
-	if err := executeCaptureCommand(t, "validate", "--keep-index", "--index-dir", idx, src); err == nil {
-		t.Fatal("validation missed malformed HTTP")
+	if err := executeCaptureCommand(t, "validate", "--keep-index", "--index-dir", idx, src); err != nil {
+		t.Fatal(err)
 	}
 	checkpoints := openCommandCheckpoints(t, "validate", idx)
 	stats, err := checkpoints.GetFileStats(src)
-	if err != nil || stats == nil || stats.Records() != 2 || stats.ErrorCount() != 1 {
-		t.Fatalf("validation did not finish with exactly one finding: %v, %v", stats, err)
+	if err != nil || stats == nil || stats.Records() != 2 || stats.ErrorCount() != 0 || stats.WarningCounts().Warnings != 1 || stats.WarningCounts().RawBlocks != 1 {
+		t.Fatalf("validation did not finish with exactly one warning: %v, %v", stats, err)
 	}
 	for _, command := range []string{"repair", "convert warc"} {
 		out := t.TempDir()
@@ -205,17 +208,25 @@ func TestIndexSkipsUnusableMetadata(t *testing.T) {
 	}
 }
 
-func TestIndexSkipsMissingTargetURI(t *testing.T) {
+func TestIndexSkipsUnusableTargetURI(t *testing.T) {
 	src := filepath.Join(t.TempDir(), "captures.warc")
 	withoutTarget := func(id int, replacement string) []byte {
 		return bytes.Replace(resourceBytes(id), fmt.Appendf(nil, "WARC-Target-URI: https://example.org/%d\r\n", id), []byte(replacement), 1)
 	}
 	metadata := bytes.Replace(withoutTarget(4, ""), []byte("WARC-Type: resource"), []byte("WARC-Type: metadata"), 1)
-	input := bytes.Join([][]byte{resourceBytes(1), withoutTarget(2, ""), withoutTarget(3, "WARC-Target-URI:   \r\n"), metadata, resourceBytes(5)}, nil)
+	input := bytes.Join([][]byte{
+		resourceBytes(1),
+		withoutTarget(2, ""),
+		withoutTarget(3, "WARC-Target-URI:   \r\n"),
+		metadata,
+		withoutTarget(6, "WARC-Target-URI: http://[bad\r\n"),
+		withoutTarget(7, "WARC-Target-URI: https://example.org/7\r\nWARC-Target-URI: https://example.org/8\r\n"),
+		resourceBytes(5),
+	}, nil)
 	if err := os.WriteFile(src, input, 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"index"}, {"index", "--lenient"}} {
+	for _, args := range [][]string{{"index"}, {"index", "--lenient"}, {"index", "--post-append"}} {
 		dst := filepath.Join(t.TempDir(), "index.cdxj")
 		if err := executeCaptureCommand(t, append(args, "--index-file", dst, src)...); err != nil {
 			t.Fatal(err)

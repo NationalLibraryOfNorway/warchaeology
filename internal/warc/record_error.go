@@ -40,6 +40,10 @@ func (e RecordError) Error() string {
 	return fmt.Sprintf("offset %d: %v", e.offset, e.Err)
 }
 
+func OffsetAttr(rec gowarc.Record) slog.Attr {
+	return RecordError{offset: rec.Offset, uncompressed: rec.Space == gowarc.Uncompressed}.OffsetAttr()
+}
+
 func (e RecordError) OffsetAttr() slog.Attr {
 	if e.uncompressed {
 		return slog.Int64("uncompressedOffset", e.offset)

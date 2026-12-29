@@ -54,7 +54,7 @@ func (f IndexFlags) ToOptions() (*IndexOptions, error) {
 		WarnValidation:    parser.LenientValidation(),
 		LongURLKeys:       viper.GetString("long-url-keys"),
 		WaczIndex:         viper.GetString("wacz-index"),
-		WaczConfig:        parser.ReadProfile() + ";metadata=3",
+		WaczConfig:        parser.ReadProfile() + ";metadata=4",
 		Fulltext:          viper.GetBool("fulltext"),
 		TextRebuild:       viper.GetBool("fulltext-rebuild"),
 		TextDir:           viper.GetString("fulltext-dir"),

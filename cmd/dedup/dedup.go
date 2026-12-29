@@ -52,6 +52,7 @@ const (
 type DedupOptions struct {
 	runStarted, runSucceeded bool
 	addMissingDigests        bool
+	policy                   warc.Policy
 	readProfile              string
 	Force                    bool
 	Paths                    []string
@@ -231,10 +232,11 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 
 	o := &DedupOptions{
 		readProfile: fmt.Sprintf("%s;force=%t;repair=%t;add-digests=%t;types=%v;gain=%d",
-			f.WarcRecordOptionFlags.ReadProfile(), f.WarcFileFlags.Force(), repair, addMissing, recordTypes, minimumGain),
+			f.WarcRecordOptionFlags.PreservationProfile(), f.WarcFileFlags.Force(), repair, addMissing, recordTypes, minimumGain),
 		Paths:              fileList,
 		addMissingDigests:  addMissing,
 		Force:              f.WarcFileFlags.Force(),
+		policy:             warc.Policy{Strict: f.WarcRecordOptionFlags.StrictValidation()},
 		Concurrency:        concurrency,
 		MinimumSizeGain:    minimumGain,
 		MinWARCDiskFree:    warcFree,
@@ -285,6 +287,7 @@ func NewCmdDedup() *cobra.Command {
 
 Use --add-missing-digests to calculate absent labels during this pass.
 Only selected records with verified payload digests are eligible for deduplication.
+Records with unparsed content or missing target URIs are copied without deduplication.
 Use the output only after dedup exits successfully, including output copied by hooks.
 If the run fails or is interrupted, discard its output and rerun with fresh output and indexes.
 Use warc audit COLLECTION to verify revisit targets in existing output.`,
@@ -369,7 +372,7 @@ func (o *DedupOptions) Run(ctx context.Context) error {
 
 		stats := stat.NewStats()
 		defer func() {
-			slog.Info("Total", "errors", stats.Errors, "files", stats.Files, "records", stats.Records, "duplicates", stats.Duplicates)
+			slog.Info("Total", "errors", stats.Errors, stats.WarningAttrs(), "files", stats.Files, "records", stats.Records, "duplicates", stats.Duplicates)
 		}()
 
 		for item := range results {
@@ -380,12 +383,12 @@ func (o *DedupOptions) Run(ctx context.Context) error {
 					processingErr = fmt.Errorf("%s: %w", item.path, err)
 				}
 				if recordErr, ok := errors.AsType[warc.RecordError](err); ok {
-					slog.Error("Validation error", "error", recordErr.Error(), recordErr.OffsetAttr())
+					slog.Error("Validation error", "error", recordErr.Error(), recordErr.OffsetAttr(), recordErr.DiagnosticAttrs())
 				} else {
 					slog.Error("Validation error", "error", err.Error())
 				}
 			}
-			slog.Info("Deduplicated file", "errors", result.ErrorCount(), "records", result.Records(), "duplicates", result.Duplicates())
+			slog.Info("Deduplicated file", "errors", result.ErrorCount(), result.WarningCounts().WarningAttrs(), "records", result.Records(), "duplicates", result.Duplicates())
 			stats.Merge(result)
 			if item.source != "" {
 				processed = append(processed, item)
@@ -537,14 +540,13 @@ func (o *DedupOptions) readFile(ctx context.Context, fs afero.Fs, path string, g
 	var writer warcwriterconfig.Writer
 
 	var gap error
-	warn := warc.LogRecovery(path)
-	records := warc.Records(ctx, warcReader, func(finding error) {
+	records := warc.ProcessRecords(ctx, warcReader.Records(), func(rec gowarc.Record, finding error) {
 		if _, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
 			gap = fmt.Errorf("repair input before deduplication: %w", finding)
 			return
 		}
-		warn(finding)
-	})
+		warc.ReportRecovery(rec, result, finding)
+	}, nil)
 	for record, err := range records {
 		if gap != nil {
 			return result, errors.Join(gap, err, record.Close())
@@ -582,24 +584,24 @@ func (o *DedupOptions) handleRecord(writer warcwriterconfig.Writer, record gowar
 	warcRecord := record.WarcRecord
 	unparsed := warc.RawFallback(record.Validation)
 	if !unparsed && warc.UnparsedHTTP(warcRecord) {
-		slog.Warn("Preserving unparsed HTTP", "path", result.Name(), "offset", record.Offset)
+		warc.ReportRecovery(record, result, warc.ErrorFrom(record, &gowarc.RawBlockFallbackError{Err: errors.New("unparsed HTTP block retained")}))
 		unparsed = true
 	}
-	if !unparsed && o.addMissingDigests {
+	if !unparsed && len(record.Validation) == 0 && o.addMissingDigests {
 		switch err := addMissingDigests(warcRecord); err {
 		case nil:
 		case errMalformedPayload:
-			slog.Warn("Preserving malformed payload", "path", result.Name(), "offset", record.Offset, "error", err)
+			warc.ReportRecovery(record, result, warc.ErrorFrom(record, &gowarc.RawBlockFallbackError{Err: err}))
 			unparsed = true
 		default:
 			return err
 		}
 	}
-	if !unparsed && !slices.Contains(o.RecordTypes, warcRecord.Type()) {
+	if unparsed || len(record.Validation) > 0 {
+		warc.ReportValidation(record, func(issue error) { o.policy.Report(record, result, issue) })
 		return writeRecord(writer, warcRecord)
 	}
-	if unparsed || len(record.Validation) > 0 {
-		warc.ReportValidation(record, result.AddError)
+	if !slices.Contains(o.RecordTypes, warcRecord.Type()) || !warcRecord.WarcHeader().Has(gowarc.WarcTargetURI) {
 		return writeRecord(writer, warcRecord)
 	}
 	digest, err := getDigest(warcRecord)

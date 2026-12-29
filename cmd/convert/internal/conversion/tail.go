@@ -79,7 +79,7 @@ func (o RunOptions) publishable(r stat.Result) bool {
 
 func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, error], path string, result *Result) iter.Seq2[gowarc.Record, error] {
 	warn := warc.LogRecovery(path)
-	report := func(finding error) {
+	report := func(_ gowarc.Record, finding error) {
 		if gap, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
 			result.gaps++
 			result.skippedBytes += gap.Count

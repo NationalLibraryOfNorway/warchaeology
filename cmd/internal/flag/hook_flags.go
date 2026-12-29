@@ -21,6 +21,7 @@ const (
 	WARC_COMMAND contains the subcommand name
 	WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
 	WARC_FILE_NAME contains the file name of the input file
+	WARC_WARNING_COUNT contains the validation warning count when positive
 	WARC_ERROR_COUNT contains the number of errors found if the file was validated and the validation failed`
 
 	OpenOutputFileHook     = "open-output-file-hook"

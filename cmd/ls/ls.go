@@ -226,7 +226,7 @@ func (o *ListOptions) handleFile(ctx context.Context, fs afero.Fs, path string) 
 	}
 	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
 
-	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), warc.LogRecovery(path), nil)
+	raw := warc.Records(ctx, warcFileReader, warc.LogRecovery(path))
 
 	records := warc.Compose(raw, o.filter, o.recordNum, o.recordCount)
 	for record, err := range records {

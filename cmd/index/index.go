@@ -543,6 +543,12 @@ func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source
 		}
 		err = errors.Join(err, rec.Close())
 	}()
+	for _, diagnostic := range rec.Validation {
+		if field, ok := diagnostic.(*gowarc.HeaderFieldError); ok && field.FieldName == gowarc.WarcTargetURI {
+			err = fmt.Errorf("%w: %w", cdx.ErrMetadata, field)
+			return
+		}
+	}
 	if strings.TrimSpace(rec.WarcRecord.WarcHeader().Get(gowarc.WarcTargetURI)) == "" {
 		// Records such as warcinfo can legitimately lack a target. They
 		// have no URL key, but their absence is not a validation error.
