@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/loader"
 )
 
 func (o *IndexOptions) exportPywb(ctx context.Context, db *cdxstore.DB) (err error) {

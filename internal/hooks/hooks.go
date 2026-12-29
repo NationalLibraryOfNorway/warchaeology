@@ -11,7 +11,7 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 )
 
 const (

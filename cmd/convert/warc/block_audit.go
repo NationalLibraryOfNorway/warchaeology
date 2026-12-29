@@ -12,7 +12,7 @@ import (
 	"log/slog"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
 )
 
 type blockFingerprint struct {

@@ -18,14 +18,14 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v9/internal/fs"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testhook"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v10/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testhook"
 	"github.com/spf13/afero"
 )
 

@@ -14,9 +14,9 @@ import (
 	"time"
 	"uuid"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/server/api"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/server/api"
 	"golang.org/x/net/publicsuffix"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 )
 
 func TestPublishSearchReopenAndDelete(t *testing.T) {

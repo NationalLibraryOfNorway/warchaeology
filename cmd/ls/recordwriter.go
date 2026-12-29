@@ -12,8 +12,8 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
 )
 
 var fieldPattern = regexp.MustCompile(`([abBeghikmMNrsSTV])([+-]?)(\d*)`)

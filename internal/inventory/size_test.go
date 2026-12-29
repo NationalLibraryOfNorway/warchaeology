@@ -6,7 +6,7 @@ package inventory
 import (
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 )
 
 func openReferenceBytes(t *testing.T) int64 {

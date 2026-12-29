@@ -1,4 +1,4 @@
-module github.com/nationallibraryofnorway/warchaeology/v9
+module github.com/nationallibraryofnorway/warchaeology/v10
 
 go 1.27.0
 

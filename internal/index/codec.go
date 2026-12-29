@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 )
 
 const (

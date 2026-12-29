@@ -15,8 +15,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 )
 
 // Reader keeps the published summary open for its lifetime. Only summary line

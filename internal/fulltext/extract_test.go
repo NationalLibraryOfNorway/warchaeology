@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/loader"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 

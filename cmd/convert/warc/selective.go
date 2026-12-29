@@ -11,10 +11,10 @@ import (
 	"slices"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 )
 
 func (o *ConvertWarcOptions) configureRepair(base []gowarc.WarcRecordOption) {

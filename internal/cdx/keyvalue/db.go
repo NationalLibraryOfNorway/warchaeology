@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 )
 
 // CdxKey is a canonical SURT, timestamp and source-position identity.

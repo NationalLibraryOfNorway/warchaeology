@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	indexcmd "github.com/nationallibraryofnorway/warchaeology/v9/cmd/index"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/server/captures"
+	indexcmd "github.com/nationallibraryofnorway/warchaeology/v10/cmd/index"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/server/captures"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

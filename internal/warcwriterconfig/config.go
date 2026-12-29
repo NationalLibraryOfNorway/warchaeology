@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/publication"
 )
 
 const DefaultDateFormat = "2006-1-2"

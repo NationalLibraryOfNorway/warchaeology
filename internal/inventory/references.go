@@ -15,7 +15,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/badgeropts"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/badgeropts"
 )
 
 // ReferenceRecord contains only the WARC headers needed for reference checks.

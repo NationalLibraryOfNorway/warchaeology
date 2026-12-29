@@ -18,9 +18,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/diskspace"
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v9/internal/fs"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/workerpool"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/diskspace"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v10/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/workerpool"
 	"github.com/spf13/afero"
 )
 

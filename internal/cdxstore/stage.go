@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/storagecodec"
 )
 
 // CaptureStage buffers a package on disk and indexes its captures by source.

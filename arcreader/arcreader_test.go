@@ -17,7 +17,7 @@ import (
 
 	"github.com/klauspost/compress/gzip"
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 	"github.com/spf13/afero"
 )

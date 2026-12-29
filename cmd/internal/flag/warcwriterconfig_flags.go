@@ -7,7 +7,7 @@ import (
 	"compress/gzip"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

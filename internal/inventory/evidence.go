@@ -14,9 +14,9 @@ import (
 	"io"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcdigest"
 )
 
 const UnparsedHTTPHeaders = "unparseable embedded HTTP headers"

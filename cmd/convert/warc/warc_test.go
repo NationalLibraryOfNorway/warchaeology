@@ -16,13 +16,13 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 )
 

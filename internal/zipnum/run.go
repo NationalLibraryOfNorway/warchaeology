@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/publication"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/publication"
 	"golang.org/x/sync/errgroup"
 )
 

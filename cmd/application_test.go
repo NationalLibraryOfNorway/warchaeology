@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )

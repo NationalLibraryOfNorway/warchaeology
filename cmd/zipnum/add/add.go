@@ -4,7 +4,7 @@
 package add
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/zipnum/internal/command"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/zipnum/internal/command"
 	"github.com/spf13/cobra"
 )
 

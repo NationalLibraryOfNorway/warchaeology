@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 )
 
 // Policy applies only to findings on completed records. Reader, framing,

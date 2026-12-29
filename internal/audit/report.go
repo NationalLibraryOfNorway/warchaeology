@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/inventory"
 )
 
 type Finding struct {

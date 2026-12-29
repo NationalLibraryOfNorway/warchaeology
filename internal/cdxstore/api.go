@@ -10,9 +10,9 @@ import (
 	"fmt"
 	"uuid"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/keyvalue"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx/keyvalue"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx/schema"
 	"google.golang.org/protobuf/proto"
 )
 

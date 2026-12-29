@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 )
 
 const cdx11Codes = "N b a m s k r M S V g"
