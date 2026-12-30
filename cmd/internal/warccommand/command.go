@@ -1,26 +1,22 @@
 // Copyright 2021 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package warcfile
+package warccommand
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
-	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
-	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 )
 
@@ -88,7 +84,7 @@ func NewFlags() Flags {
 }
 
 func (f Flags) AddFlags(cmd *cobra.Command) {
-	conversion.AddTailFlag(cmd)
+	flag.AddTailFlag(cmd)
 	f.FileWalkerFlags.AddFlags(cmd, flag.WithDefaultSuffixes([]string{".warc", ".warc.gz"}))
 	f.IndexFlags.AddFlags(cmd)
 	f.WarcRecordOptionFlags.AddFlags(cmd)
@@ -215,98 +211,20 @@ func (o *Options) Runner() conversion.RunOptions {
 	}
 }
 
-// Processor is local to a single file. Handle takes ownership of each selected record.
-type Processor struct {
-	Handle        func(warcwriterconfig.Writer, gowarc.Record, stat.Result, bool) error
-	BeforeRecord  func(gowarc.Record)
-	MissingDate   *time.Time
-	DeferFallback bool
+func (o *Options) RebuildOptions() warc.RebuildOptions {
+	return warc.RebuildOptions{PreserveVersion: o.PreserveVersion, BuilderOptions: o.BuilderOptions}
 }
 
-func (o *Options) ProcessFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter, p Processor) (_ stat.Result, resultErr error) {
-	file, err := fs.Open(path)
-	if err != nil {
-		return nil, err
+func (o *Options) Input() conversion.WARCInput {
+	return conversion.WARCInput{
+		Offset:         o.Offset,
+		Force:          o.Force,
+		SequentialGzip: o.SequentialGzip,
+		RecordNum:      o.RecordNum,
+		RecordCount:    o.RecordCount,
+		ReaderOptions:  o.WarcRecordOptions,
+		OneToOne:       o.WarcWriterConfig.OneToOneWriter,
+		Tail:           o.Tail,
+		Rebuild:        o.RebuildOptions(),
 	}
-
-	opts := o.WarcRecordOptions
-	if o.Tail == conversion.Salvage {
-		opts = append(slices.Clip(opts), gowarc.WithPartialRecords())
-	}
-	warcFileReader, err := warc.NewReader(file, o.Offset, o.Force, o.SequentialGzip, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create warc file reader: %w", errors.Join(err, file.Close()))
-	}
-	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
-
-	var writer warcwriterconfig.Writer
-
-	result := &conversion.Result{Result: stat.NewResult(path)}
-
-	recovery := conversion.Recovery{Format: "WARC", Policy: o.Tail, Builder: o.BuilderOptions, PreserveVersion: o.PreserveVersion, DeferFallback: p.DeferFallback}
-	if !o.SequentialGzip {
-		recovery.AlignedWARC = file
-	}
-	raw := recovery.Records(ctx, warcFileReader.Records(), path, result)
-	records := warc.Compose(raw, nil, o.RecordNum, o.RecordCount)
-	for record, err := range records {
-		if ctx.Err() != nil {
-			return result, errors.Join(err, ctx.Err(), record.Close())
-		}
-		if err != nil {
-			return result, warc.ErrorFrom(record, err)
-		}
-
-		if p.BeforeRecord != nil {
-			p.BeforeRecord(record)
-		}
-		if writer == nil || !o.WarcWriterConfig.OneToOneWriter {
-			warcDate, err := record.WarcRecord.WarcHeader().GetTime(gowarc.WarcDate)
-			if err != nil {
-				if p.MissingDate == nil {
-					return result, errors.Join(warc.ErrorFrom(record, err), record.Close())
-				}
-				// Use the configured date for naming only. Keep the original header.
-				warcDate = *p.MissingDate
-			}
-			writer, err = getWriter(path, warcDate)
-			if err != nil {
-				return result, errors.Join(warc.ErrorFrom(record, err), record.Close())
-			}
-		}
-		err = p.Handle(writer, record, result, result.Tail == conversion.Salvage)
-		if err != nil {
-			return result, warc.ErrorFrom(record, err)
-		}
-	}
-	return result, nil
-}
-
-func (o *Options) CheckVersion(warcRecord gowarc.WarcRecord) error {
-	if o.PreserveVersion && warcRecord.Version() != gowarc.V1_0 && warcRecord.Version() != gowarc.V1_1 {
-		return fmt.Errorf("cannot preserve unsupported WARC version %v", warcRecord.Version())
-	}
-	return nil
-}
-
-type Builder func(gowarc.WarcRecord, []gowarc.WarcRecordOption) gowarc.WarcRecordBuilder
-
-// Rebuild copies the original block into a builder with the requested header policy.
-func (o *Options) Rebuild(warcRecord gowarc.WarcRecord, raw bool, builder Builder) (gowarc.WarcRecord, []error, error) {
-	ioReader, err := warcRecord.Block().RawBytes()
-	if err != nil {
-		return nil, nil, err
-	}
-	opts := o.BuilderOptions
-	if o.PreserveVersion {
-		opts = append(slices.Clip(opts), gowarc.WithVersion(warcRecord.Version()))
-	}
-	if raw {
-		opts = append(slices.Clip(opts), gowarc.WithSkipParseBlock(), gowarc.WithAddMissingDigest(false))
-	}
-	b := builder(warcRecord, opts)
-	if _, err := b.ReadFrom(ioReader); err != nil {
-		return nil, nil, errors.Join(err, b.Close())
-	}
-	return b.Build()
 }

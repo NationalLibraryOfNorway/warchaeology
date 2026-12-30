@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 	"github.com/spf13/afero"

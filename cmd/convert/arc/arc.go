@@ -11,9 +11,9 @@ import (
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v10/arcreader"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
@@ -82,7 +82,7 @@ func NewConvertArcFlags() ConvertArcFlags {
 }
 
 func (f ConvertArcFlags) AddFlags(cmd *cobra.Command) {
-	conversion.AddTailFlag(cmd)
+	flag.AddTailFlag(cmd)
 	f.FileWalkerFlags.AddFlags(cmd, flag.WithDefaultSuffixes([]string{".arc", ".arc.gz"}))
 	f.OutputHookFlags.AddFlags(cmd)
 	f.InputHookFlags.AddFlags(cmd)
@@ -95,7 +95,7 @@ func (f ConvertArcFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (f ConvertArcFlags) ToConvertArcOptions() (_ *ConvertArcOptions, err error) {
-	tail, err := conversion.TailFromFlags()
+	tail, err := flag.TailFromFlags()
 	if err != nil {
 		return nil, err
 	}

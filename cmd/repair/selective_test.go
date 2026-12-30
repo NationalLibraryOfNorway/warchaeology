@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/warcfile"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/warccommand"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 )
 
@@ -152,7 +152,7 @@ func TestSelectiveDiskBacked(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			input, only := repairFixture(mode, 4096)
-			o := &RepairOptions{only: only, Options: warcfile.Options{PreserveVersion: true}}
+			o := &RepairOptions{only: only, Options: warccommand.Options{PreserveVersion: true}}
 			o.configureRepair([]gowarc.WarcRecordOption{gowarc.WithRawBlockFallback(), gowarc.WithBufferMaxMemBytes(1), gowarc.WithBufferTmpDir(dir)})
 			w := measureRepair(t, o, input, dir, mode)
 			if mode != "fields" && (w.files != 1 || w.spill == 0) {
@@ -174,7 +174,7 @@ func BenchmarkSelectiveRepair(b *testing.B) {
 			b.Run(fmt.Sprintf("%s/%d", mode, size), func(b *testing.B) {
 				dir := b.TempDir()
 				input, only := repairFixture(mode, size)
-				o := &RepairOptions{only: only, Options: warcfile.Options{PreserveVersion: true}}
+				o := &RepairOptions{only: only, Options: warccommand.Options{PreserveVersion: true}}
 				o.configureRepair([]gowarc.WarcRecordOption{gowarc.WithRawBlockFallback(), gowarc.WithBufferTmpDir(dir)})
 				w := measureRepair(b, o, input, dir, mode)
 				b.SetBytes(int64(len(input)))

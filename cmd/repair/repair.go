@@ -11,9 +11,9 @@ import (
 	"slices"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/warcfile"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/warccommand"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
@@ -21,14 +21,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type RepairFlags struct{ warcfile.Flags }
+type RepairFlags struct{ warccommand.Flags }
 
 func NewRepairFlags() RepairFlags {
-	return RepairFlags{Flags: warcfile.NewFlags()}
+	return RepairFlags{Flags: warccommand.NewFlags()}
 }
 
 type RepairOptions struct {
-	warcfile.Options
+	warccommand.Options
 	only          selection
 	verifyOptions []gowarc.WarcRecordOption
 }
@@ -43,7 +43,7 @@ func (f RepairFlags) ToRepairOptions(cmd *cobra.Command) (*RepairOptions, error)
 	if err != nil {
 		return nil, err
 	}
-	tail, err := conversion.TailFromFlags()
+	tail, err := flag.TailFromFlags()
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +123,7 @@ func (o *RepairOptions) Run(ctx context.Context) error {
 
 func (o *RepairOptions) handleFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter) (stat.Result, error) {
 	warnedRevisit := false
-	return o.ProcessFile(ctx, fs, path, getWriter, warcfile.Processor{
+	return o.Input().ProcessFile(ctx, fs, path, getWriter, conversion.WARCProcessor{
 		Handle:        o.handleRecord,
 		DeferFallback: true,
 		MissingDate:   &o.WarcWriterConfig.DefaultTime,
@@ -140,7 +140,8 @@ func (o *RepairOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, rec
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
 	warcRecord := record.WarcRecord
-	if err := o.CheckVersion(warcRecord); err != nil {
+	rebuild := o.RebuildOptions()
+	if err := rebuild.CheckVersion(warcRecord); err != nil {
 		return err
 	}
 	if o.verifyOptions != nil && !salvaged {
@@ -184,7 +185,7 @@ func (o *RepairOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, rec
 		reportCorrections(record, result, corrections)
 		return nil
 	}
-	rebuilt, findings, err := o.Rebuild(warcRecord, raw, func(src gowarc.WarcRecord, opts []gowarc.WarcRecordOption) gowarc.WarcRecordBuilder {
+	rebuilt, findings, err := rebuild.Rebuild(warcRecord, raw, func(src gowarc.WarcRecord, opts []gowarc.WarcRecordOption) gowarc.WarcRecordBuilder {
 		opts = append(slices.Clip(opts), gowarc.WithBlockErrorPolicy(gowarc.ErrWarn))
 		return gowarc.NewRecordBuilderFromHeader(src.WarcHeader(), opts...)
 	})

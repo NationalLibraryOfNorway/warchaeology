@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"

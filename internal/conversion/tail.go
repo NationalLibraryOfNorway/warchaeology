@@ -16,8 +16,6 @@ import (
 	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
-	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -28,20 +26,6 @@ const (
 	Drop    TailPolicy = "drop"
 	Salvage TailPolicy = "salvage"
 )
-
-func AddTailFlag(cmd *cobra.Command) {
-	cmd.Flags().String("incomplete-tail", string(Reject), "handle a damaged final record (reject, drop, salvage). Successful drop or salvage warns and exits 0 unless other errors occur")
-}
-
-func TailFromFlags() (TailPolicy, error) {
-	p := TailPolicy(viper.GetString("incomplete-tail"))
-	switch p {
-	case Reject, Drop, Salvage:
-		return p, nil
-	default:
-		return "", fmt.Errorf("invalid --incomplete-tail %q (expected reject, drop or salvage)", p)
-	}
-}
 
 // Recovery is scoped to a single input. A replacement is always the last record.
 type Recovery struct {

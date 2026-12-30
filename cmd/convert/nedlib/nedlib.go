@@ -10,9 +10,9 @@ import (
 	"os"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"

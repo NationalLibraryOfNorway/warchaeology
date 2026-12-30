@@ -8,9 +8,9 @@ import (
 	"errors"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/warcfile"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/warccommand"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
@@ -18,21 +18,21 @@ import (
 	"github.com/spf13/cobra"
 )
 
-type ConvertWarcFlags warcfile.Flags
+type ConvertWarcFlags warccommand.Flags
 
 func NewConvertWarcFlags() ConvertWarcFlags {
-	return ConvertWarcFlags(warcfile.NewFlags())
+	return ConvertWarcFlags(warccommand.NewFlags())
 }
 
 func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
-	warcfile.Flags(f).AddFlags(cmd)
+	warccommand.Flags(f).AddFlags(cmd)
 }
 
 // ConvertWarcOptions retains the public fields used by callers constructing options directly.
-type ConvertWarcOptions warcfile.Options
+type ConvertWarcOptions warccommand.Options
 
-func (o *ConvertWarcOptions) fileOptions() *warcfile.Options {
-	return (*warcfile.Options)(o)
+func (o *ConvertWarcOptions) fileOptions() *warccommand.Options {
+	return (*warccommand.Options)(o)
 }
 
 func (o *ConvertWarcOptions) Close() error {
@@ -48,11 +48,11 @@ func (o *ConvertWarcOptions) Validate() error {
 }
 
 func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (*ConvertWarcOptions, error) {
-	tail, err := conversion.TailFromFlags()
+	tail, err := flag.TailFromFlags()
 	if err != nil {
 		return nil, err
 	}
-	o, err := warcfile.Flags(f).Options(tail)
+	o, err := warccommand.Flags(f).Options(tail)
 	if err != nil {
 		return nil, err
 	}
@@ -89,14 +89,15 @@ func (o *ConvertWarcOptions) Run(ctx context.Context) error {
 }
 
 func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path string, getWriter conversion.GetWriter) (stat.Result, error) {
-	return o.fileOptions().ProcessFile(ctx, fs, path, getWriter, warcfile.Processor{Handle: o.handleRecord})
+	return o.fileOptions().Input().ProcessFile(ctx, fs, path, getWriter, conversion.WARCProcessor{Handle: o.handleRecord})
 }
 
 func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer, record gowarc.Record, result stat.Result, salvaged bool) (resultErr error) {
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
 	warcRecord := record.WarcRecord
-	if err := o.fileOptions().CheckVersion(warcRecord); err != nil {
+	rebuild := o.fileOptions().RebuildOptions()
+	if err := rebuild.CheckVersion(warcRecord); err != nil {
 		return err
 	}
 	warc.ReportValidation(record, func(issue error) { o.Policy.Report(record, result, issue) })
@@ -104,7 +105,7 @@ func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer
 	if salvaged || o.PreserveVersion || raw && warcRecord.Version() == o.WarcWriterConfig.WarcVersion {
 		return conversion.WriteRecord(warcFileWriter, warcRecord, result)
 	}
-	rebuilt, _, err := o.fileOptions().Rebuild(warcRecord, raw, conversionBuilder)
+	rebuilt, _, err := rebuild.Rebuild(warcRecord, raw, conversionBuilder)
 	if err != nil {
 		return err
 	}
