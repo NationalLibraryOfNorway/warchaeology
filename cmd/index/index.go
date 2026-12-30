@@ -431,13 +431,20 @@ func (out *captureOutput) done() bool {
 	return o.Limit > 0 && out.accepted >= o.Limit
 }
 
-func (out *captureOutput) emit(ctx context.Context, c *cdx.Capture, accept bool) error {
+type captureCandidate struct {
+	capture       *cdx.Capture
+	accept        bool
+	method, query string
+}
+
+func (out *captureOutput) emit(ctx context.Context, candidate captureCandidate) error {
+	c := candidate.capture
 	o := out.options
 	if c == nil {
 		return nil
 	}
 	selected := false
-	if accept && !out.done() {
+	if candidate.accept && !out.done() {
 		out.accepted++
 		selected = o.Nth <= 0 || out.accepted == o.Nth
 	}
@@ -464,9 +471,7 @@ func (out *captureOutput) emit(ctx context.Context, c *cdx.Capture, accept bool)
 
 func (out *captureOutput) indexRecords(ctx context.Context, reader *gowarc.Reader, positional io.ReaderAt, path, source, filename string, result stat.Result) error {
 	o := out.options
-	var pending *cdx.Capture
-	pendingAccept := false
-	pendingMethod, pendingQuery := "", ""
+	var pending captureCandidate
 	var gap bool
 	warn := warc.LogRecovery(path)
 	records := warc.Records(ctx, reader, func(finding error) {
@@ -485,37 +490,36 @@ func (out *captureOutput) indexRecords(ctx context.Context, reader *gowarc.Reade
 			})
 		}
 		result.IncrRecords()
-		c, accept, method, query, e := o.captureRecord(positional, rec, source, filename)
+		current, e := o.captureRecord(positional, rec, source, filename)
 		if e != nil {
 			return warc.ErrorFrom(rec, e)
 		}
-		paired := c != nil && o.PostAppend && !gap && pair(pending, c, pendingMethod, pendingQuery, method, query)
+		c := current.capture
+		paired := c != nil && o.PostAppend && !gap && pair(pending, current)
 		gap = false
 
-		if e = out.emit(ctx, pending, pendingAccept); e != nil {
+		if e = out.emit(ctx, pending); e != nil {
 			return e
 		}
-		pending = nil
+		pending = captureCandidate{}
 		if !o.pywb && out.done() {
 			break
 		}
 		if c == nil {
 			continue
 		}
-		pending = c
-		pendingAccept = accept
-		pendingMethod, pendingQuery = method, query
+		pending = current
 		if paired || !o.PostAppend || (c.GetSrt() != "request" && !canPairWithRequest(c)) {
-			if e = out.emit(ctx, pending, pendingAccept); e != nil {
+			if e = out.emit(ctx, pending); e != nil {
 				return e
 			}
-			pending = nil
+			pending = captureCandidate{}
 		}
 		if !o.pywb && out.done() {
 			break
 		}
 	}
-	return out.emit(ctx, pending, pendingAccept)
+	return out.emit(ctx, pending)
 }
 
 func captureFilename(fs afero.Fs, name, root string) (string, error) {
@@ -555,11 +559,11 @@ func checkArchiveVersion(file afero.File, version filewalker.FileVersion, source
 	return nil
 }
 
-func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source, filename string) (c *cdx.Capture, accept bool, method, query string, err error) {
+func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source, filename string) (candidate captureCandidate, err error) {
 	defer func() {
 		if !o.Strict && errors.Is(err, cdx.ErrMetadata) {
 			slog.Warn("Skipping unindexable record", "path", source, "offset", rec.Offset, "error", err)
-			c, err = nil, nil
+			candidate.capture, err = nil, nil
 		}
 		err = errors.Join(err, rec.Close())
 	}()
@@ -578,41 +582,33 @@ func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source
 		}
 		return
 	}
-	accept = true
+	candidate.accept = true
 	if o.DefaultRecords && (rec.WarcRecord.Type() == gowarc.Resource || rec.WarcRecord.Type() == gowarc.Metadata) && rec.WarcRecord.WarcHeader().Get(gowarc.ContentType) == "application/warc-fields" {
-		accept = false
+		candidate.accept = false
 	}
 	rec.Size, err = storedLength(file, rec)
 	if err != nil {
 		return
 	}
 	if warc.RawFallback(rec.Validation) || warc.UnparsedHTTP(rec.WarcRecord) {
-		c, err = cdx.CaptureFromWARCHeaders(rec, source, filename)
+		candidate.capture, err = cdx.CaptureFromWARCHeaders(rec, source, filename)
 		if err == nil {
 			// The encapsulation type and declared digest do not describe
 			// a verified HTTP payload. Never hash the entire message as one.
-			c.Mct, c.Dig = "", ""
+			candidate.capture.Mct, candidate.capture.Dig = "", ""
 			if o.Filter != nil {
-				accept = accept && o.Filter.AcceptCapture(rec.WarcRecord, "", 0)
+				candidate.accept = candidate.accept && o.Filter.AcceptCapture(rec.WarcRecord, "", 0)
 			}
 		}
 		return
 	}
-	c, err = cdx.NewCapture(rec, source, filename)
+	candidate.capture, err = cdx.NewCapture(rec, source, filename)
 	if err != nil {
 		return
 	}
+	c := candidate.capture
 	if c.GetHsc() >= 300 && c.GetHsc() < 400 && (cdx.IsLegacy(o.format) || o.format == badgerFormat) {
-		var location string
-		if response, ok := rec.WarcRecord.Block().(gowarc.HttpResponseBlock); ok {
-			if headers := response.HttpHeader(); headers != nil {
-				location = headers.Get("Location")
-			}
-		} else if rec.WarcRecord.Type() == gowarc.Revisit {
-			_, header := cdx.RevisitResponse(rec.WarcRecord)
-			location = header.Get("Location")
-		}
-		if location != "" {
+		if location := redirectLocation(rec.WarcRecord); location != "" {
 			c.ExtraJson, err = json.Marshal(map[string]string{"redirect": location})
 			if err != nil {
 				return
@@ -620,12 +616,24 @@ func (o *IndexOptions) captureRecord(file io.ReaderAt, rec gowarc.Record, source
 		}
 	}
 	if o.Filter != nil {
-		accept = accept && o.Filter.AcceptCapture(rec.WarcRecord, c.GetMct(), int(c.GetHsc()))
+		candidate.accept = candidate.accept && o.Filter.AcceptCapture(rec.WarcRecord, c.GetMct(), int(c.GetHsc()))
 	}
 	if o.PostAppend && rec.WarcRecord.Type() == gowarc.Request {
-		method, query, err = cdx.RequestMetadata(rec)
+		candidate.method, candidate.query, err = cdx.RequestMetadata(rec)
 	}
 	return
+}
+
+func redirectLocation(record gowarc.WarcRecord) string {
+	if response, ok := record.Block().(gowarc.HttpResponseBlock); ok {
+		if headers := response.HttpHeader(); headers != nil {
+			return headers.Get("Location")
+		}
+	} else if record.Type() == gowarc.Revisit {
+		_, header := cdx.RevisitResponse(record)
+		return header.Get("Location")
+	}
+	return ""
 }
 
 // inflatedMember retains the inflated prefix for backward framing reads.
@@ -695,17 +703,18 @@ func storedLength(file io.ReaderAt, rec gowarc.Record) (int64, error) {
 	return headers + length, nil
 }
 
-func pair(previous, current *cdx.Capture, previousMethod, previousQuery, method, query string) bool {
+func pair(prev, next captureCandidate) bool {
+	previous, current := prev.capture, next.capture
 	if previous == nil || previous.GetUri() != current.GetUri() || current.GetRct() != previous.GetRid() {
 		return false
 	}
-	if previousMethod != "" && previous.GetSrt() == "request" && canPairWithRequest(current) {
-		cdx.Augment(current, previousMethod, previousQuery)
+	if prev.method != "" && previous.GetSrt() == "request" && canPairWithRequest(current) {
+		cdx.Augment(current, prev.method, prev.query)
 		previous.Ssu = current.GetSsu()
 		return true
 	}
-	if method != "" && current.GetSrt() == "request" && canPairWithRequest(previous) {
-		cdx.Augment(previous, method, query)
+	if next.method != "" && current.GetSrt() == "request" && canPairWithRequest(previous) {
+		cdx.Augment(previous, next.method, next.query)
 		current.Ssu = previous.GetSsu()
 		return true
 	}
