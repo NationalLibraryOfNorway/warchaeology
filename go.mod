@@ -10,7 +10,7 @@ require (
 	github.com/dgraph-io/badger/v4 v4.9.6
 	github.com/julienschmidt/httprouter v1.3.0
 	github.com/klauspost/compress v1.21.0
-	github.com/nationallibraryofnorway/gowarc/v7 v7.0.0
+	github.com/nationallibraryofnorway/gowarc/v7 v7.1.0
 	github.com/nationallibraryofnorway/whatwg-url v0.9.2
 	github.com/spf13/afero v1.16.1
 	github.com/spf13/cobra v1.10.2

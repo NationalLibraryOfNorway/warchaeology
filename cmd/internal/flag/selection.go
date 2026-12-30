@@ -124,8 +124,30 @@ func ReadSelection(cmd *cobra.Command) (RepairSelection, error) {
 	return s, nil
 }
 
+// RequestedPayloadRepair identifies explicit digest work blocked by raw fallback.
+// Field edits and digest repairs can be selected independently.
+func (s RepairSelection) RequestedPayloadRepair(r gowarc.WarcRecord) gowarc.RepairCategory {
+	h := r.WarcHeader()
+	if len(s) == 0 || h.Has(gowarc.WarcSegmentNumber) || r.Type() == gowarc.Revisit || r.Type() == gowarc.Continuation {
+		return ""
+	}
+	fields := strings.HasPrefix(strings.ToLower(h.Get(gowarc.ContentType)), gowarc.ApplicationWarcFields)
+	if fields && r.Type() != gowarc.Resource {
+		return ""
+	}
+	if !h.Has(gowarc.WarcPayloadDigest) {
+		if s.Has(gowarc.RepairMissingDigests) {
+			return gowarc.RepairMissingDigests
+		}
+	} else if s.Has(gowarc.RepairIncorrectDigests) {
+		return gowarc.RepairIncorrectDigests
+	} else if !fields && s.Has(gowarc.RepairLegacyChunkedDigest) {
+		return gowarc.RepairLegacyChunkedDigest
+	}
+	return ""
+}
+
 // Classify returns the operation responsible for an unresolved finding.
-// An unparsed HTTP body blocks payload work only when a label needs checking or adding.
 func (s RepairSelection) Classify(r gowarc.WarcRecord, err error) gowarc.RepairCategory {
 	h := r.WarcHeader()
 	switch e := err.(type) {
@@ -135,17 +157,6 @@ func (s RepairSelection) Classify(r gowarc.WarcRecord, err error) gowarc.RepairC
 		}
 		if s.Has(gowarc.RepairSyntax) && e.Kind == gowarc.MissingTerminator {
 			return gowarc.RepairSyntax
-		}
-		if !h.Has(gowarc.WarcSegmentNumber) && r.Type() != gowarc.Revisit && r.Type() != gowarc.Continuation {
-			if !h.Has(gowarc.WarcPayloadDigest) {
-				if s.Has(gowarc.RepairMissingDigests) {
-					return gowarc.RepairMissingDigests
-				}
-			} else if s.Has(gowarc.RepairIncorrectDigests) {
-				return gowarc.RepairIncorrectDigests
-			} else if s.Has(gowarc.RepairLegacyChunkedDigest) {
-				return gowarc.RepairLegacyChunkedDigest
-			}
 		}
 		return "http"
 	case *gowarc.SyntaxError:

@@ -158,3 +158,67 @@ func TestMigrationRequiresIntegrity(t *testing.T) {
 		}
 	}
 }
+
+func TestResourceFieldsIntegrity(t *testing.T) {
+	const body = "Title:    exact bytes\r\n\r\n"
+	raw := strings.Replace(string(resourceWithBody(1, body)), "text/plain", "application/warc-fields", 1)
+	src := syntheticFile(t, strings.Replace(raw, syntheticLabel(body), syntheticLabel("wrong"), 1))
+	for _, strict := range []bool{false, true} {
+		if executeCaptureCommand(t, "validate", fmt.Sprintf("--strict=%t", strict), src) == nil {
+			t.Errorf("accepted incorrect payload digest with strict=%t", strict)
+		}
+	}
+	data, log := runSelection(t, src, true, "--only=incorrect-digests")
+	if data != raw || !strings.Contains(log, "field=WARC-Payload-Digest") {
+		t.Fatalf("%q %s", data, log)
+	}
+	if err := executeCaptureCommand(t, "validate", "--strict", syntheticFile(t, data)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRawResourceFieldsSelection(t *testing.T) {
+	const body = "Title: =?Windows-1252?Q?Caf=E9?=\r\n\r\n"
+	raw := strings.Replace(string(resourceWithBody(1, body)), "text/plain", "application/warc-fields", 1)
+	missing := strings.Replace(raw, "WARC-Payload-Digest: "+syntheticLabel(body)+"\r\n", "", 1)
+	if err := executeCaptureCommand(t, "validate", syntheticFile(t, raw)); err != nil {
+		t.Fatal(err)
+	}
+	data, log := runSelection(t, syntheticFile(t, raw), true)
+	if !strings.Contains(log, "unverifiedPayloadDigests=1") || !strings.HasSuffix(data, body+"\r\n\r\n") {
+		t.Fatalf("%q %s", data, log)
+	}
+	for _, tc := range []struct {
+		only, input string
+		success     bool
+	}{
+		{"missing-digests", missing, false}, {"incorrect-digests", raw, false},
+		{"incorrect-digests", missing, true}, {"missing-digests", raw, true},
+		{"missing-record-id", raw, true}, {"legacy-chunked-digest", raw, true},
+		{"warc-fields,incorrect-digests", raw, false},
+		{"missing-digests", strings.Replace(missing, "resource", "metadata", 1), true},
+		{"missing-digests", strings.Replace(missing, "WARC-Date:", "WARC-Segment-Number: 1\r\nWARC-Date:", 1), true},
+	} {
+		t.Run(tc.only, func(t *testing.T) {
+			data, log := runSelection(t, syntheticFile(t, tc.input), tc.success, "--only="+tc.only)
+			if !strings.HasSuffix(data, body+"\r\n\r\n") || !strings.Contains(log, "rawBlocks=1") || strings.Contains(data, "WARC-Payload-Digest:") != (tc.input == raw) {
+				t.Fatalf("%q %s", data, log)
+			}
+			if !tc.success && !strings.Contains(log, "errors=1") {
+				t.Fatal(log)
+			}
+		})
+	}
+}
+
+func TestResourceFieldsCombinedRepair(t *testing.T) {
+	const before, after = "Foo: bar\n", "Foo: bar\r\n"
+	raw := strings.Replace(string(resourceWithBody(1, before)), "text/plain", "application/warc-fields", 1)
+	data, log := runSelection(t, syntheticFile(t, raw), true, "--only=warc-fields,incorrect-digests")
+	if !strings.Contains(data, syntheticLabel(after)) || !strings.HasSuffix(data, after+"\r\n\r\n") || !strings.Contains(log, "dependent=true") {
+		t.Fatalf("%q %s", data, log)
+	}
+	if err := executeCaptureCommand(t, "validate", "--strict", syntheticFile(t, data)); err != nil {
+		t.Fatal(err)
+	}
+}

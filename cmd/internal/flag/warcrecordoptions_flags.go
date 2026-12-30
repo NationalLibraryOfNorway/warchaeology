@@ -75,7 +75,7 @@ func (f WarcRecordOptionFlags) ToWarcRecordOptions() []gowarc.WarcRecordOption {
 }
 
 func (f WarcRecordOptionFlags) PreservationProfile() string {
-	return f.ReadProfile() + ";preservation=2"
+	return f.ReadProfile() + ";preservation=3"
 }
 
 // ReadProfile identifies the parser and validation rules used for a retained scan.

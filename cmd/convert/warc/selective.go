@@ -278,13 +278,14 @@ func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowar
 		o.policy.Report(rec, result, warc.ErrorFrom(rec, issue))
 	}
 	if issue := rawFinding(output, findings); issue != nil {
-		selected := o.only.Has(o.only.Classify(output, issue))
+		payload := o.only.RequestedPayloadRepair(output)
+		selected := payload != "" || o.only.Has(o.only.Classify(output, issue))
 		if len(o.only) > 0 && !selected {
 			result.RepairCounts().Unselected++
 		}
 		warc.ReportRecovery(rec, result, warc.ErrorFrom(rec, issue))
-		if len(o.only) > 0 && selected && !editBlock {
-			result.AddError(warc.ErrorFrom(rec, fmt.Errorf("requested %s requires an unavailable payload", o.only.Classify(output, issue))))
+		if payload != "" && !editBlock {
+			result.AddError(warc.ErrorFrom(rec, fmt.Errorf("requested %s requires an unavailable payload", payload)))
 		}
 	}
 	var after blockFingerprint
