@@ -77,7 +77,6 @@ warc convert warc FILE/DIR ... [flags]
   -w, --output-dir string                output directory for generated WARC files (must already exist) (default ".")
   -p, --prefix string                    filename prefix for generated WARC files
   -r, --recursive[=true|false]           walk input directories recursively
-  -R, --repair[=true|false]              deprecated: attempt record repair (see warc repair and dedup --add-missing-digests)
       --sequential-gzip[=true|false]     read gzip members as one decompressed WARC stream (uncompressed positions, incompatible with nonzero --offset). --limit and --nth can skip gzip trailer checks
       --source-file-list string          path to a file listing input paths, one per line
       --strict[=true|false]              fail on the first validation error

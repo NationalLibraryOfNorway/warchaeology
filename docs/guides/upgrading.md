@@ -14,10 +14,22 @@ framing and applicable integrity checks remain mandatory. Use
 
 By default, `warc repair` preserves these blocks. Request embedded line ending
 changes explicitly with `--only=syntax` or `--only=warc-fields`. An explicit
-repair that cannot be performed safely still fails. The deprecated `--repair`
-options on conversion and deduplication no longer edit embedded line endings.
-Deduplication now reports independent validation errors even on record types
-excluded from duplicate detection.
+repair that cannot be performed safely still fails. Deduplication now reports
+independent validation errors even on record types excluded from duplicate detection.
+
+### Replace deprecated repair flags
+
+`warc convert warc` and `warc dedup` no longer accept `--repair` or `-R`.
+Both commands ignore the old `repair` configuration key and `WARC_REPAIR`
+environment variable. Update jobs that relied on those settings to request
+repairs explicitly.
+
+- Replace `warc convert warc --repair` with `warc repair --output-dir DIR`
+  using the same writer settings and inputs. Both preserve each source
+  record's WARC version by default.
+- Replace `warc dedup --repair` with `warc dedup --add-missing-digests`
+  when only digest labels are missing. For other corrections, run
+  `warc repair` first and deduplicate the verified output.
 
 Use [the preservation guide](./archive-inputs.md#read-damaged-warc-files)
 for minimum fields, warning categories and block comparisons. Keep the
@@ -257,7 +269,7 @@ if your workflow consumes `manifest.jsonl`.
 | `audit COLLECTION --repair-to DIR` | Use `recover COLLECTION --output-dir DIR`. Keep the report, originals and backup arguments. |
 | `redupe --audit` followed by a clean rewrite | Use the preview report to inspect dependencies and add `--verify-payloads` for verified rewrite counts. The rewrite builds a fresh scratch inventory. Start with fresh index and output directories when upgrading from an older ledger. |
 
-Legacy repair settings in flags and configuration retain their behavior during the compatibility period and emit deprecation notices on stderr. Enabling both dedup flags applies legacy repair once.
+The compatibility period for the deprecated conversion and deduplication repair flags ended in v10. See [Replace deprecated repair flags](#replace-deprecated-repair-flags).
 
 ## Upgrading from v5 to v6
 

@@ -45,8 +45,7 @@ use 1.1. Rewriting can change header formatting, file references, compression
 and byte offsets. Rebuild any index that points to the old offsets.
 
 Use [selective repair](./upgrading.md#selective-repair) to limit corrections.
-It requires `--incomplete-tail=reject`. The tables exclude the deprecated
-`--repair` flag on `convert warc` and `dedup`.
+It requires `--incomplete-tail=reject`.
 
 ## Other commands that write records
 

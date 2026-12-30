@@ -86,7 +86,6 @@ warc dedup FILE/DIR ... [flags]
   -p, --prefix string                      filename prefix for generated WARC files
       --record-types strings               comma separated list of record types to deduplicate. Other record types are written as is. (default [response,resource])
   -r, --recursive[=true|false]             walk input directories recursively
-  -R, --repair[=true|false]                deprecated: attempt record repair (see warc repair and dedup --add-missing-digests)
       --source-file-list string            path to a file listing input paths, one per line
       --strict[=true|false]                fail on the first validation error
       --subdir-pattern string              pattern used to create output subdirectories.

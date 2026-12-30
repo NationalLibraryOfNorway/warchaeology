@@ -30,7 +30,6 @@ func TestConvertWarcVersions(t *testing.T) {
 		{"preserve", []string{"--warc-version=preserve"}, "1.0,1.1"},
 		{"force-1.0", []string{"--warc-version=1.0"}, "1.0,1.0"},
 		{"force-1.1", []string{"--warc-version=1.1"}, "1.1,1.1"},
-		{"legacy-repair", []string{"--repair"}, "1.0,1.1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out := t.TempDir()

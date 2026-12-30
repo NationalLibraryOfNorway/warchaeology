@@ -107,7 +107,6 @@ type DedupFlags struct {
 	FileWalkerFlags       flag.FileWalkerFlags
 	WarcWriterConfigFlags *flag.WarcWriterConfigFlags
 	UtilFlags             flag.UtilFlags
-	RepairFlags           flag.RepairFlags
 	WarcRecordOptionFlags flag.WarcRecordOptionFlags
 	IndexFlags            flag.IndexFlags
 	ConcurrencyFlags      flag.ConcurrencyFlags
@@ -130,7 +129,6 @@ func (f DedupFlags) AddFlags(cmd *cobra.Command) {
 	f.FileWalkerFlags.AddFlags(cmd)
 	f.WarcWriterConfigFlags.AddFlags(cmd)
 	f.UtilFlags.AddFlags(cmd)
-	f.RepairFlags.AddFlags(cmd)
 	cmd.Flags().Bool("add-missing-digests", false, "calculate absent digest labels before checking donor eligibility")
 	f.WarcRecordOptionFlags.AddFlags(cmd)
 	f.IndexFlags.AddFlags(cmd)
@@ -204,11 +202,9 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 	warcRecordOptions := []gowarc.WarcRecordOption{
 		gowarc.WithBufferMaxMemBytes(int64(bufferSize)),
 	}
-	warcRecordOptions = append(warcRecordOptions, f.RepairFlags.ToWarcRecordOptions()...)
 	warcRecordOptions = append(warcRecordOptions, f.WarcRecordOptionFlags.FullReadOptions()...)
 
-	repair := f.RepairFlags.Enabled()
-	addMissing := repair || viper.GetBool("add-missing-digests")
+	addMissing := viper.GetBool("add-missing-digests")
 	if addMissing {
 		// Dedup verifies existing labels before adding missing digests.
 		// Keep both operations under its own eligibility checks.
@@ -231,8 +227,9 @@ func (f DedupFlags) ToDedupOptions() (_ *DedupOptions, err error) {
 	}
 
 	o := &DedupOptions{
-		readProfile: fmt.Sprintf("%s;force=%t;repair=%t;add-digests=%t;types=%v;gain=%d",
-			f.WarcRecordOptionFlags.PreservationProfile(), f.WarcFileFlags.Force(), repair, addMissing, recordTypes, minimumGain),
+		// Keep existing checkpoints compatible with runs that had repair disabled.
+		readProfile: fmt.Sprintf("%s;force=%t;repair=false;add-digests=%t;types=%v;gain=%d",
+			f.WarcRecordOptionFlags.PreservationProfile(), f.WarcFileFlags.Force(), addMissing, recordTypes, minimumGain),
 		Paths:              fileList,
 		addMissingDigests:  addMissing,
 		Force:              f.WarcFileFlags.Force(),
@@ -292,9 +289,6 @@ Use the output only after dedup exits successfully, including output copied by h
 If the run fails or is interrupted, discard its output and rerun with fresh output and indexes.
 Use warc audit COLLECTION to verify revisit targets in existing output.`,
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			if flags.RepairFlags.Enabled() {
-				cmd.PrintErrln("deprecated: dedup --repair (-R); use --add-missing-digests for missing labels or warc repair for record repair")
-			}
 			o, err := flags.ToDedupOptions()
 			if err != nil {
 				return err

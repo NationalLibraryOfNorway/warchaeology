@@ -29,7 +29,6 @@ type ConvertWarcOptions struct {
 	policy             warc.Policy
 	preserveVersion    bool
 	only               flag.RepairSelection
-	standalone         bool
 	Paths              []string
 	Concurrency        int
 	MinWARCDiskFree    bytesize.Size
@@ -79,7 +78,7 @@ type ConvertWarcFlags struct {
 	InputHookFlags        *flag.InputHookFlags
 	WarcIteratorFlags     flag.WarcIteratorFlags
 	UtilFlags             flag.UtilFlags
-	RepairFlags           flag.RepairFlags
+	repair                bool
 	ConcurrencyFlags      flag.ConcurrencyFlags
 	ErrorFlags            flag.ErrorFlags
 }
@@ -101,7 +100,9 @@ func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
 	f.OutputHookFlags.AddFlags(cmd)
 	f.InputHookFlags.AddFlags(cmd)
 	f.UtilFlags.AddFlags(cmd)
-	f.RepairFlags.AddFlags(cmd)
+	if f.repair {
+		flag.AddOnlyFlag(cmd)
+	}
 	f.ConcurrencyFlags.AddFlags(cmd)
 	f.ErrorFlags.AddFlags(cmd)
 	f.WarcIteratorFlags.AddFlags(cmd)
@@ -109,9 +110,8 @@ func (f ConvertWarcFlags) AddFlags(cmd *cobra.Command) {
 }
 
 func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWarcOptions, err error) {
-	standalone := f.RepairFlags.Standalone()
 	var only flag.RepairSelection
-	if standalone {
+	if f.repair {
 		only, err = flag.ReadSelection(cmd)
 		if err != nil {
 			return nil, err
@@ -145,11 +145,10 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 	}
 
 	o := &ConvertWarcOptions{
-		Repair:             f.RepairFlags.Enabled(),
+		Repair:             f.repair,
 		policy:             warc.Policy{Strict: f.WarcRecordOptionFlags.StrictValidation()},
 		preserveVersion:    f.WarcWriterConfigFlags.WarcVersion() == "preserve",
 		only:               only,
-		standalone:         standalone,
 		tail:               tail,
 		Concurrency:        f.ConcurrencyFlags.Concurrency(),
 		MinWARCDiskFree:    diskFree,
@@ -176,18 +175,17 @@ func (f ConvertWarcFlags) ToConvertWarcOptions(cmd *cobra.Command) (_ *ConvertWa
 
 	o.readProfile = fmt.Sprintf("%s;force=%t;repair=%t;offset=%d;nth=%d;limit=%d",
 		f.WarcRecordOptionFlags.PreservationProfile(), o.Force, o.Repair, o.Offset, o.RecordNum, o.RecordCount)
-	o.WarcRecordOptions = append(f.RepairFlags.ToWarcRecordOptions(), f.WarcRecordOptionFlags.FullReadOptions()...)
+	o.WarcRecordOptions = f.WarcRecordOptionFlags.FullReadOptions()
 	o.readProfile += fmt.Sprintf(";sequential-gzip=%t", o.SequentialGzip)
 	o.readProfile += ";tail=" + string(tail)
-	if o.standalone {
+	if o.Repair {
 		o.readProfile += fmt.Sprintf(";repair-policy=5;version=%s;only=%s", f.WarcWriterConfigFlags.WarcVersion(), only)
 		if !f.WarcRecordOptionFlags.StrictValidation() && !f.WarcRecordOptionFlags.LenientValidation() {
-			o.configureRepair(f.WarcRecordOptionFlags.FullReadOptions())
+			o.configureRepair(o.WarcRecordOptions)
 		} else {
+			o.WarcRecordOptions = append(repairOptions(), o.WarcRecordOptions...)
 			o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithRepairReporting(), gowarc.WithLegacyChunkedDigest(true))
 		}
-	} else if o.Repair {
-		o.readProfile += fmt.Sprintf(";repair-policy=2;version=%s;legacy=false", f.WarcWriterConfigFlags.WarcVersion())
 	} else {
 		o.readProfile += ";version=" + f.WarcWriterConfigFlags.WarcVersion()
 	}
@@ -219,19 +217,32 @@ func NewCmdConvertWarc() *cobra.Command {
 
 func NewCmdRepair() *cobra.Command { return newConversion(true) }
 
-func newConversion(standalone bool) *cobra.Command {
+// Strict and lenient reads apply their validation policies after these repair defaults.
+func repairOptions() []gowarc.WarcRecordOption {
+	return []gowarc.WarcRecordOption{
+		gowarc.WithSyntaxErrorPolicy(gowarc.ErrWarn),
+		gowarc.WithSpecViolationPolicy(gowarc.ErrWarn),
+		gowarc.WithAddMissingDigest(true),
+		// Embedded edits require an explicit selection and a verified candidate.
+		gowarc.WithFixSyntaxErrors(false),
+		gowarc.WithFixDigest(true),
+		gowarc.WithAddMissingContentLength(true),
+		gowarc.WithAddMissingRecordId(true),
+		gowarc.WithFixContentLength(true),
+		gowarc.WithFixWarcFieldsBlockErrors(false),
+	}
+}
+
+func newConversion(repair bool) *cobra.Command {
 	flags := NewConvertWarcFlags()
-	flags.RepairFlags = flag.NewRepairFlags(standalone)
+	flags.repair = repair
 
 	var cmd = &cobra.Command{
 		Use:   "warc FILE/DIR ...",
 		Short: "Rewrite WARCs with different output settings",
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
-			if standalone && !flag.Explicit(cmd, flag.OutputDir) {
+			if repair && !flag.Explicit(cmd, flag.OutputDir) {
 				return errors.New("repair requires --output-dir")
-			}
-			if !standalone && flags.RepairFlags.Enabled() {
-				cmd.PrintErrln("deprecated: convert warc --repair (-R); use warc repair")
 			}
 			o, err := flags.ToConvertWarcOptions(cmd)
 			if err != nil {
@@ -258,7 +269,7 @@ func newConversion(standalone bool) *cobra.Command {
 Preserve each source record's WARC version by default, including mixed
 1.0 and 1.1 inputs. Generated records without a source use 1.1 in preserve
 mode. Use --warc-version=1.1 or --warc-version=1.0 to force a version.`
-	if standalone {
+	if repair {
 		cmd.Use = "repair FILE/DIR ..."
 		cmd.Short = "Correct records using their own bytes"
 		cmd.Long = `Preserve each record's WARC version by default. Verified corrections are warnings.
@@ -292,7 +303,7 @@ func (o *ConvertWarcOptions) Validate() error {
 // Run processes the inputs and waits for workers to finish.
 // The caller must close the options after Run returns.
 func (o *ConvertWarcOptions) Run(ctx context.Context) error {
-	if o.standalone {
+	if o.Repair {
 		slog.Info("Starting repair", "only", o.only.String())
 	}
 	runner := conversion.RunOptions{
@@ -326,7 +337,7 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 
 	result := &conversion.Result{Result: stat.NewResult(path)}
 
-	recovery := conversion.Recovery{Format: "WARC", Policy: o.tail, Builder: o.builderOptions, PreserveVersion: o.preserveVersion, DeferFallback: o.standalone}
+	recovery := conversion.Recovery{Format: "WARC", Policy: o.tail, Builder: o.builderOptions, PreserveVersion: o.preserveVersion, DeferFallback: o.Repair}
 	if !o.SequentialGzip {
 		recovery.AlignedWARC = file
 	}
@@ -341,14 +352,14 @@ func (o *ConvertWarcOptions) handleFile(ctx context.Context, fs afero.Fs, path s
 			return result, warc.ErrorFrom(record, err)
 		}
 
-		if o.standalone && o.only.ChangesDigests() && !warnedRevisit && record.WarcRecord.Type() == gowarc.Revisit {
+		if o.Repair && o.only.ChangesDigests() && !warnedRevisit && record.WarcRecord.Type() == gowarc.Revisit {
 			slog.Warn("Repair does not update linked revisit digests. Use warc recover --verify-payloads on the collection", "path", path)
 			warnedRevisit = true
 		}
 		if writer == nil || !o.WarcWriterConfig.OneToOneWriter {
 			warcDate, err := record.WarcRecord.WarcHeader().GetTime(gowarc.WarcDate)
 			if err != nil {
-				if !o.standalone {
+				if !o.Repair {
 					return result, errors.Join(warc.ErrorFrom(record, err), record.Close())
 				}
 				// Use the configured date for naming only. Keep the original header.
@@ -377,7 +388,7 @@ func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer
 	if o.verifyOptions != nil && !salvaged {
 		return o.selective(warcFileWriter, record, result)
 	}
-	if o.standalone && !salvaged {
+	if o.Repair && !salvaged {
 		for _, issue := range record.Validation {
 			if syntax, ok := issue.(*gowarc.SyntaxError); ok && !headerLineEnding(syntax) {
 				return fmt.Errorf("cannot safely reconstruct WARC header: %w", issue)
@@ -395,11 +406,11 @@ func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer
 		}
 	})
 	raw := warc.RawFallback(record.Validation) || warc.UnparsedHTTP(warcRecord)
-	if o.standalone && raw && !salvaged {
+	if o.Repair && raw && !salvaged {
 		if issue := rawFinding(warcRecord, record.Validation); issue != nil {
 			warc.ReportRecovery(record, result, warc.ErrorFrom(record, issue))
 		}
-	} else if o.Repair && raw && !warc.RawFallback(record.Validation) {
+	} else if o.Repair && salvaged && raw && !warc.RawFallback(record.Validation) {
 		result.AddError(warc.ErrorFrom(record, errors.New("unparsed HTTP block retained")))
 	}
 	// Digest, ID and length corrections use the reader's measured bytes.
@@ -431,7 +442,7 @@ func (o *ConvertWarcOptions) handleRecord(warcFileWriter warcwriterconfig.Writer
 		opts = append(slices.Clip(opts), gowarc.WithSkipParseBlock(), gowarc.WithAddMissingDigest(false))
 	}
 	var warcRecordBuilder gowarc.WarcRecordBuilder
-	if o.standalone || warcRecord.Type() == 0 {
+	if o.Repair || warcRecord.Type() == 0 {
 		warcRecordBuilder = gowarc.NewRecordBuilderFromHeader(warcRecord.WarcHeader(), opts...)
 	} else {
 		warcRecordBuilder = gowarc.NewRecordBuilder(warcRecord.Type(), opts...)
