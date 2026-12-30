@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
 	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 )

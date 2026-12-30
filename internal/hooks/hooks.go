@@ -11,19 +11,20 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 )
 
 const (
-	EnvCommand     = "WARC_COMMAND"
-	EnvFileName    = "WARC_FILE_NAME"
-	EnvErrorCount  = "WARC_ERROR_COUNT"
-	EnvError       = "WARC_ERROR"
-	EnvWarcInfoId  = "WARC_INFO_ID"
-	EnvFileSize    = "WARC_SIZE"
-	EnvHash        = "WARC_HASH"
-	EnvSrcFileName = "WARC_SRC_FILE_NAME"
-	EnvHookType    = "WARC_HOOK_TYPE"
+	EnvCommand      = "WARC_COMMAND"
+	EnvFileName     = "WARC_FILE_NAME"
+	EnvWarningCount = "WARC_WARNING_COUNT"
+	EnvErrorCount   = "WARC_ERROR_COUNT"
+	EnvError        = "WARC_ERROR"
+	EnvWarcInfoId   = "WARC_INFO_ID"
+	EnvFileSize     = "WARC_SIZE"
+	EnvHash         = "WARC_HASH"
+	EnvSrcFileName  = "WARC_SRC_FILE_NAME"
+	EnvHookType     = "WARC_HOOK_TYPE"
 )
 
 type OpenInputFileHook struct {
@@ -139,6 +140,9 @@ func (h CloseInputFileHook) OutputContext(ctx context.Context, fileName string, 
 		c.Env = append(c.Environ(), EnvError+"="+resultErr.Error())
 	}
 	if result != nil {
+		if n := result.WarningCounts().Warnings; n > 0 {
+			c.Env = append(c.Environ(), fmt.Sprintf("%s=%d", EnvWarningCount, n))
+		}
 		errorCount := result.ErrorCount()
 		if errorCount > 0 {
 			c.Env = append(c.Environ(), fmt.Sprintf("%s=%d", EnvErrorCount, errorCount))

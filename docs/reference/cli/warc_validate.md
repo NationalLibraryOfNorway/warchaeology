@@ -5,6 +5,17 @@ title: "warc validate"
 
 Validate WARC files
 
+### Synopsis
+
+Validate archive structure and applicable digests. Normal validation requires
+a usable WARC-Type, WARC-Record-ID, WARC-Date and Content-Length. Descriptive
+and relationship defects, including a missing target, produce warnings.
+A complete block with unparseable embedded content produces a warning.
+A stored payload digest that could not be checked produces a separate warning.
+Warnings alone return 0. Validation errors and incomplete scans return 1.
+Use --strict to reject metadata defects and embedded parse failures.
+--lenient skips checks including digest verification and is unsuitable for integrity validation.
+
 ```
 warc validate FILE/DIR ... [flags]
 ```
@@ -17,6 +28,7 @@ warc validate FILE/DIR ... [flags]
                                                  WARC_COMMAND contains the subcommand name
                                                  WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
                                                  WARC_FILE_NAME contains the file name of the input file
+                                                 WARC_WARNING_COUNT contains the validation warning count when positive
                                                  WARC_ERROR_COUNT contains the number of errors found if the file was validated and the validation failed
   -c, --concurrency int                      number of input files to process in parallel (default 21)
       --continue-on-error[=true|false]       continue processing remaining files and directories after errors

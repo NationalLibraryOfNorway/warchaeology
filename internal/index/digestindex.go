@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/badgeropts"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/badgeropts"
 )
 
 const donorFormat = "dedup-v5-gowarc5"

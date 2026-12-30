@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 )
 
 func TestQueryReader(t *testing.T) {

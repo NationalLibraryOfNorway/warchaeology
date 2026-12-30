@@ -21,14 +21,14 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filter"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 )
@@ -375,10 +375,11 @@ func TestChunkedPostPayloadLength(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c, _, method, query, err := o.captureRecord(file, rec, "input.warc", "input.warc")
+		candidate, err := o.captureRecord(file, rec, "input.warc", "input.warc")
 		if err != nil {
 			t.Fatal(err)
 		}
+		c, method, query := candidate.capture, candidate.method, candidate.query
 		if c.Ple != int64(len(entity)) || c.Dig != digest || c.Cle != int64(len(block)) || c.Rle != int64(length) || c.Offset != offset || method != "POST" || query != entity {
 			t.Fatalf("capture %v, request %s %q", c, method, query)
 		}

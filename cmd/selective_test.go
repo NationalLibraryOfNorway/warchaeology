@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 )
 
 func syntheticFile(t *testing.T, data string) string {
@@ -139,7 +139,7 @@ func TestSelectiveHooksAndResume(t *testing.T) {
 	raw = strings.Replace(raw, "2\r\nok", "z\r\nok", 1)
 	src := syntheticFile(t, raw)
 	hook := filepath.Join(t.TempDir(), "hook")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho \"${WARC_ERROR_COUNT:-0}\" > \"$0.count\"\n"), 0700); err != nil {
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\necho \"${WARC_ERROR_COUNT:-0} ${WARC_WARNING_COUNT:-0}\" > \"$0.count\"\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	for selection, unselected := range map[string]int{"missing-record-id": 1, "incorrect-digests": 0} {
@@ -153,9 +153,9 @@ func TestSelectiveHooksAndResume(t *testing.T) {
 				args = append(args, "--only=content-length,"+selection)
 			}
 			err := executeCaptureCommand(t, args...)
-			want := 1
+			want := 1 - unselected
 			text := readText(t, log)
-			if err == nil || readText(t, hook+".count") != fmt.Sprintln(want) || !strings.Contains(text, fmt.Sprintf("unselected=%d", unselected)) || i == 1 && !strings.Contains(text, "Skipped already converted file") {
+			if (err == nil) != (want == 0) || readText(t, hook+".count") != fmt.Sprintln(want, 2) || !strings.Contains(text, fmt.Sprintf("unselected=%d", unselected)) || i == 1 && !strings.Contains(text, "Skipped already converted file") {
 				t.Fatalf("err %v %s", err, text)
 			}
 		}
@@ -274,25 +274,29 @@ func TestRepairPublication(t *testing.T) {
 func TestRepairDependentRollback(t *testing.T) {
 	const body = "Foo: bar\n"
 	r := strings.NewReplacer("resource", "metadata", "text/plain", "application/warc-fields", "WARC-Record-ID:", "X-Previous:", "WARC-Payload-Digest: "+syntheticLabel(body), "WARC-Block-Digest: unsupported:abc").Replace(string(resourceWithBody(1, body)))
-	for _, args := range [][]string{nil, {"--only=warc-fields,missing-record-id"}} {
-		data, log := runSelection(t, syntheticFile(t, r), false, args...)
-		if data != r || !strings.Contains(log, "missing required field: WARC-Record-ID") || !strings.Contains(log, "repaired=0") {
-			t.Fatalf("%v: %s\n%s", args, data, log)
-		}
+	data, log := runSelection(t, syntheticFile(t, r), false)
+	if !strings.Contains(data, "WARC-Record-ID:") || !strings.HasSuffix(data, body+"\r\n\r\n") || !strings.Contains(log, "unsupported digest") {
+		t.Fatalf("%s %s", data, log)
+	}
+	data, log = runSelection(t, syntheticFile(t, r), false, "--only=warc-fields,missing-record-id")
+	if data != r || !strings.Contains(log, "missing required field: WARC-Record-ID") || !strings.Contains(log, "repaired=0") {
+		t.Fatalf("%s\n%s", data, log)
 	}
 }
 
 func TestRepairHTTPHeaderTerminator(t *testing.T) {
 	const raw = "HTTP/1.1 204 No Content\r\nX-Test: yes\r\n"
 	r := strings.NewReplacer("resource", "response", "text/plain", "application/http; msgtype=response", "WARC-Payload-Digest:", "WARC-Block-Digest:").Replace(string(resourceWithBody(1, raw)))
-	for _, args := range [][]string{nil, {"--only=syntax"}} {
-		data, log := runSelection(t, syntheticFile(t, r), true, args...)
-		if !strings.Contains(data, syntheticLabel(raw+"\r\n")) || !strings.Contains(data, fmt.Sprintf("Content-Length: %d\r\n", len(raw)+2)) || !strings.Contains(log, "dependentRepairs=2") || !strings.HasSuffix(data, raw+"\r\n\r\n\r\n") {
-			t.Fatalf("%s\n%s", data, log)
-		}
-		if err := executeCaptureCommand(t, "validate", syntheticFile(t, data)); err != nil {
-			t.Fatal(err)
-		}
+	preserved, log := runSelection(t, syntheticFile(t, r), true)
+	if !strings.HasSuffix(preserved, raw+"\r\n\r\n") || !strings.Contains(log, "blockChanged=false") {
+		t.Fatalf("%s %s", preserved, log)
+	}
+	data, log := runSelection(t, syntheticFile(t, r), true, "--only=syntax")
+	if !strings.Contains(log, "blockChanged=true") || !strings.Contains(data, syntheticLabel(raw+"\r\n")) || !strings.Contains(data, fmt.Sprintf("Content-Length: %d\r\n", len(raw)+2)) || !strings.Contains(log, "dependentRepairs=2") || !strings.HasSuffix(data, raw+"\r\n\r\n\r\n") {
+		t.Fatalf("%s\n%s", data, log)
+	}
+	if err := executeCaptureCommand(t, "validate", syntheticFile(t, data)); err != nil {
+		t.Fatal(err)
 	}
 }
 

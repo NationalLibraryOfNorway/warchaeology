@@ -9,11 +9,11 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filter"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -226,7 +226,7 @@ func (o *ListOptions) handleFile(ctx context.Context, fs afero.Fs, path string) 
 	}
 	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
 
-	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), warc.LogRecovery(path), nil)
+	raw := warc.Records(ctx, warcFileReader, warc.LogRecovery(path))
 
 	records := warc.Compose(raw, o.filter, o.recordNum, o.recordCount)
 	for record, err := range records {

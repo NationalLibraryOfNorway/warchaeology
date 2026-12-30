@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 )
 
 var Payload = strings.Repeat("archival payload\n", 400)

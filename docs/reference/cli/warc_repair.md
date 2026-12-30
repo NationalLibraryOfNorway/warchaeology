@@ -8,12 +8,13 @@ Correct records using their own bytes
 ### Synopsis
 
 Preserve each record's WARC version by default. Verified corrections are warnings.
-By default repair replaces mismatched digests and fails on unresolved findings.
+By default repair replaces calculable mismatched digests and fails on unresolved errors.
 Use --only=legacy-chunked-digest to correct verified historical labels alone.
 With --only, dependent lengths and digests are maintained automatically.
 A valid zero-padded length is preserved. Ambiguous boundaries cannot be repaired.
 Unresolved validation errors cause exit 1 even outside the selection.
-Preservable malformed HTTP requests are retained with a warning unless they block a requested repair.
+Complete unparsed blocks are retained with a warning. Use --only=syntax
+or --only=warc-fields to request embedded line ending repairs.
 Validate the output before deduplication.
 Use recover for linked donors and revisits.
 
@@ -28,6 +29,7 @@ warc repair FILE/DIR ... [flags]
                                              WARC_COMMAND contains the subcommand name
                                              WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
                                              WARC_FILE_NAME contains the file name of the input file
+                                             WARC_WARNING_COUNT contains the validation warning count when positive
                                              WARC_ERROR_COUNT contains the number of errors found if the file was validated and the validation failed
       --close-output-file-hook string    command to run after closing each output file; the command receives these environment variables:
                                              WARC_COMMAND contains the subcommand name
@@ -44,7 +46,7 @@ warc repair FILE/DIR ... [flags]
   -C, --concurrent-writers int           maximum number of WARC files written concurrently.
                                          This may create at least this many output files even with a single input file. (default 16)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
-      --default-date string              fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-21")
+      --default-date string              fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-29")
       --file-size string                 maximum size of each WARC output file (default "1GB")
       --flush[=true|false]               sync each WARC file to disk after every record
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes

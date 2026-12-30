@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/fulltext"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 )
 
 func TestSearchAndConsole(t *testing.T) {

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 // ReadError gives CLI users a way to make a shared gzip member seekable.
@@ -38,6 +38,10 @@ func (e RecordError) Error() string {
 		return fmt.Sprintf("uncompressed offset %d: %v", e.offset, e.Err)
 	}
 	return fmt.Sprintf("offset %d: %v", e.offset, e.Err)
+}
+
+func OffsetAttr(rec gowarc.Record) slog.Attr {
+	return RecordError{offset: rec.Offset, uncompressed: rec.Space == gowarc.Uncompressed}.OffsetAttr()
 }
 
 func (e RecordError) OffsetAttr() slog.Attr {

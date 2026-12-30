@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
 )
 
 func TestParse(t *testing.T) {

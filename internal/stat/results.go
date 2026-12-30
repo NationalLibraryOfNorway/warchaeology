@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
@@ -29,7 +30,26 @@ func (c *RepairCounts) Count(category string, dependent bool) {
 	c.Categories[category]++
 }
 
+// WarningCounts tracks preservation findings separately from repairs and errors.
+type WarningCounts struct {
+	Warnings, RawBlocks, UnverifiedPayloadDigests int64
+	MetadataWarnings, RelationshipWarnings        int64
+}
+
+// WarningAttrs keeps file summaries and totals consistent across commands.
+func (w WarningCounts) WarningAttrs() slog.Attr {
+	return slog.GroupAttrs("", slog.Int64("warnings", w.Warnings), slog.Int64("rawBlocks", w.RawBlocks),
+		slog.Int64("unverifiedPayloadDigests", w.UnverifiedPayloadDigests), slog.Int64("metadataWarnings", w.MetadataWarnings),
+		slog.Int64("relationshipWarnings", w.RelationshipWarnings))
+}
+
+type counters struct {
+	RepairCounts
+	WarningCounts
+}
+
 type Result interface {
+	WarningCounts() *WarningCounts
 	RepairCounts() *RepairCounts
 	fmt.Stringer
 	error
@@ -52,10 +72,11 @@ type Result interface {
 	Hash() string
 }
 
-func (r *result) RepairCounts() *RepairCounts { return &r.counts }
+func (r *result) RepairCounts() *RepairCounts   { return &r.counts.RepairCounts }
+func (r *result) WarningCounts() *WarningCounts { return &r.counts.WarningCounts }
 
 type result struct {
-	counts           RepairCounts
+	counts           counters
 	fileName         string
 	records          int64
 	errorCount       int64
@@ -143,7 +164,7 @@ func (r *result) Hash() string {
 
 func (r *result) UnmarshalBinary(data []byte) error {
 	// Previous checkpoints have just the first three counters.
-	r.counts = RepairCounts{}
+	r.counts = counters{}
 	r.repaired, r.legacy = 0, 0
 	for i, dst := range []*int64{&r.records, &r.duplicates, &r.errorCount, &r.repaired, &r.legacy} {
 		if i == 3 && len(data) == 0 {
@@ -167,7 +188,7 @@ func (r *result) MarshalBinary() ([]byte, error) {
 	for _, v := range []int64{r.records, r.duplicates, r.errorCount, r.repaired, r.legacy} {
 		buf = binary.AppendVarint(buf, v)
 	}
-	if r.counts.Repairs+r.counts.DependentRepairs+r.counts.Unselected > 0 {
+	if r.counts.Repairs+r.counts.DependentRepairs+r.counts.Unselected+r.counts.Warnings > 0 {
 		extra, err := json.Marshal(r.counts)
 		return append(buf, extra...), err
 	}

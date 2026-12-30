@@ -19,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -306,74 +306,16 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 			return 0, err
 		}
 	}
-	count := 0
 	if q.State == nil {
 		q.State = &QueryState{}
 	}
-	send := func(c *Capture) error {
-		if q.Limit > 0 && count >= q.Limit {
-			q.State.Truncated = true
-			return errLimit
-		}
-		if e := emit(c); e != nil {
-			return e
-		}
-		count++
-		q.State.Returned = count
-		return nil
+	output := queryOutput{query: q, emit: emit}
+	ordered, _ := src.(OrderedQuerySource)
+	if q.Match != matchExact || q.Order == "" || q.Paginate {
+		ordered = nil
 	}
-	rawSend := send
-	var pending *Capture
-	last := ""
-	hasLast := false
-	collapseKey := func(c *Capture) (string, error) {
-		field, width, _ := strings.Cut(q.Collapse, ":")
-		m, err := CDXJProperties(c)
-		if err != nil {
-			return "", err
-		}
-		m["timestamp"] = timestamp.Format14(c.GetSts().AsTime())
-		m["urlkey"] = c.GetSsu()
-		value := fmt.Sprint(m[fieldAlias(field)])
-		n, _ := strconv.Atoi(width)
-		if n > 0 && len(value) > n {
-			value = value[:n]
-		}
-		return value, nil
-	}
-	if q.Collapse != "" {
-		send = func(c *Capture) error {
-			k, err := collapseKey(c)
-			if err != nil {
-				return err
-			}
-			if hasLast && k == last {
-				if q.CollapseTo == collapseLast {
-					pending = c
-				}
-				return nil
-			}
-			if q.CollapseTo == collapseLast {
-				if pending != nil {
-					if e := rawSend(pending); e != nil {
-						return e
-					}
-				}
-				pending = c
-			} else {
-				if e := rawSend(c); e != nil {
-					return e
-				}
-			}
-			last = k
-			hasLast = true
-			return nil
-		}
-	}
-	ordered, canOrder := src.(OrderedQuerySource)
-	canOrder = canOrder && q.Match == matchExact && q.Order != "" && !q.Paginate
 	var sorter *Sorter
-	if q.Order != "" && !canOrder {
+	if q.Order != "" && ordered == nil {
 		sorter = NewSorter("", false)
 		defer func() { resultErr = errors.Join(resultErr, sorter.Close()) }()
 	}
@@ -397,66 +339,12 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 			}
 		}
 		if sorter == nil {
-			return send(c)
-		}
-		raw, e := proto.Marshal(c)
-		b := base64.StdEncoding.EncodeToString(raw)
-		if e != nil {
-			return e
-		}
-		key := c.GetSsu() + " " + timestamp.FormatNano(c.GetSts().AsTime())
-		if q.Order == "reverse" {
-			var sb strings.Builder
-			for _, x := range []byte(key) {
-				fmt.Fprintf(&sb, "%02x", 255-x)
-			}
-			key = sb.String() + "ff"
-		} else {
-			seconds, nanos := timestamp.Distance(c.GetSts().AsTime(), target)
-			key = fmt.Sprintf("%020d.%09d", seconds, nanos)
+			return output.send(c)
 		}
 		seq++
-		return sorter.Add(ctx, fmt.Sprintf("%s\t%020d\t%s", key, seq, b))
+		return q.addSortRecord(ctx, sorter, c, target, seq)
 	}
-	pages := 0
-	var err error
-	if q.Paginate {
-		b, ok := src.(BlockSource)
-		if !ok {
-			return 0, fmt.Errorf("block pagination requires zipnum")
-		}
-		cb := visit
-		if q.ShowPages {
-			cb = nil
-		}
-		pages, err = b.ScanPage(ctx, q.Lower, q.Upper, q.Page, q.PageSize, cb)
-	} else {
-		scan := func(candidate Query) error {
-			if canOrder {
-				return ordered.ScanOrdered(ctx, candidate, visit)
-			}
-			if candidate.scanInline != nil {
-				return candidate.scanInline(ctx, candidate.Lower, candidate.Upper, visit)
-			}
-			return src.Scan(ctx, candidate.Lower, candidate.Upper, visit)
-		}
-		if q.preferredExactKey == "" {
-			err = scan(q)
-		} else {
-			preferred := q
-			preferred.Key = q.preferredExactKey
-			preferred.Lower = preferred.Key + " "
-			preferred.Upper = prefixEnd(preferred.Lower)
-			before := q.State.Scanned
-			err = scan(preferred)
-			// Any visible candidate establishes the spelling, even if filtered out.
-			if err == nil && q.State.Scanned == before && !q.State.Truncated {
-				if err = ctx.Err(); err == nil {
-					err = scan(q)
-				}
-			}
-		}
-	}
+	pages, err := q.scanCandidates(ctx, src, ordered, visit)
 	if errors.Is(err, errLimit) {
 		err = nil
 	}
@@ -464,52 +352,189 @@ func (q Query) Run(ctx context.Context, src QuerySource, emit func(*Capture) err
 		return pages, err
 	}
 	if sorter != nil {
-		r, w := io.Pipe()
-		done := make(chan error, 1)
-		go func() { e := sorter.WriteTo(ctx, w); _ = w.CloseWithError(e); done <- e }()
-		br := bufio.NewReader(r)
-		for {
-			line, e := readSortLine(br)
-			if e == io.EOF {
-				break
-			}
-			if e != nil {
-				err = e
-				break
-			}
-			parts := strings.SplitN(line, "\t", 3)
-			if len(parts) != 3 {
-				err = fmt.Errorf("invalid sort record")
-				break
-			}
-			raw, e := base64.StdEncoding.DecodeString(parts[2])
-			c := &Capture{}
-			if e == nil {
-				e = proto.Unmarshal(raw, c)
-			}
-			if e != nil {
-				err = e
-				break
-			}
-			if e = send(c); e != nil {
-				if !errors.Is(e, errLimit) {
-					err = e
-				}
-				break
-			}
-		}
-		_ = r.Close()
-		sortErr := <-done
-		if err == nil && sortErr != nil && !errors.Is(sortErr, io.ErrClosedPipe) {
-			err = sortErr
-		}
+		err = emitSorted(ctx, sorter, output.send)
 	}
-	if pending != nil && err == nil {
-		if e := rawSend(pending); e != nil && !errors.Is(e, errLimit) {
+	if err == nil && output.pending != nil {
+		if e := output.sendLimited(output.pending); e != nil && !errors.Is(e, errLimit) {
 			err = e
 		}
 	}
 	return pages, err
+}
+
+type queryOutput struct {
+	query   Query
+	emit    func(*Capture) error
+	count   int
+	pending *Capture
+	lastKey string
+	hasLast bool
+}
+
+func (out *queryOutput) sendLimited(c *Capture) error {
+	q := out.query
+	if q.Limit > 0 && out.count >= q.Limit {
+		q.State.Truncated = true
+		return errLimit
+	}
+	if e := out.emit(c); e != nil {
+		return e
+	}
+	out.count++
+	q.State.Returned = out.count
+	return nil
+}
+
+func (q Query) collapseKey(c *Capture) (string, error) {
+	field, width, _ := strings.Cut(q.Collapse, ":")
+	m, err := CDXJProperties(c)
+	if err != nil {
+		return "", err
+	}
+	m["timestamp"] = timestamp.Format14(c.GetSts().AsTime())
+	m["urlkey"] = c.GetSsu()
+	value := fmt.Sprint(m[fieldAlias(field)])
+	n, _ := strconv.Atoi(width)
+	if n > 0 && len(value) > n {
+		value = value[:n]
+	}
+	return value, nil
+}
+
+func (out *queryOutput) send(c *Capture) error {
+	if out.query.Collapse == "" {
+		return out.sendLimited(c)
+	}
+	key, err := out.query.collapseKey(c)
+	if err != nil {
+		return err
+	}
+	keepLast := out.query.CollapseTo == collapseLast
+	if out.hasLast && key == out.lastKey {
+		if keepLast {
+			out.pending = c
+		}
+		return nil
+	}
+	if keepLast {
+		if out.pending != nil {
+			if err := out.sendLimited(out.pending); err != nil {
+				return err
+			}
+		}
+		out.pending = c
+	} else if err := out.sendLimited(c); err != nil {
+		return err
+	}
+	out.lastKey, out.hasLast = key, true
+	return nil
+}
+
+func (q Query) scanCandidates(ctx context.Context, src QuerySource, ordered OrderedQuerySource, visit func(*Capture) error) (int, error) {
+	if q.Paginate {
+		b, ok := src.(BlockSource)
+		if !ok {
+			return 0, fmt.Errorf("block pagination requires zipnum")
+		}
+		if q.ShowPages {
+			visit = nil
+		}
+		return b.ScanPage(ctx, q.Lower, q.Upper, q.Page, q.PageSize, visit)
+	}
+	scan := func(candidate Query) error {
+		if ordered != nil {
+			return ordered.ScanOrdered(ctx, candidate, visit)
+		}
+		if candidate.scanInline != nil {
+			return candidate.scanInline(ctx, candidate.Lower, candidate.Upper, visit)
+		}
+		return src.Scan(ctx, candidate.Lower, candidate.Upper, visit)
+	}
+	if q.preferredExactKey == "" {
+		return 0, scan(q)
+	}
+	preferred := q
+	preferred.Key = q.preferredExactKey
+	preferred.Lower = preferred.Key + " "
+	preferred.Upper = prefixEnd(preferred.Lower)
+	before := q.State.Scanned
+	err := scan(preferred)
+	// Any visible candidate establishes the spelling, even if filtered out.
+	if err != nil || q.State.Scanned != before || q.State.Truncated {
+		return 0, err
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return 0, scan(q)
+}
+
+func (q Query) addSortRecord(ctx context.Context, sorter *Sorter, c *Capture, target time.Time, seq uint64) error {
+	raw, e := proto.Marshal(c)
+	if e != nil {
+		return e
+	}
+	b := base64.StdEncoding.EncodeToString(raw)
+	key := c.GetSsu() + " " + timestamp.FormatNano(c.GetSts().AsTime())
+	if q.Order == "reverse" {
+		var sb strings.Builder
+		for _, x := range []byte(key) {
+			fmt.Fprintf(&sb, "%02x", 255-x)
+		}
+		key = sb.String() + "ff"
+	} else {
+		seconds, nanos := timestamp.Distance(c.GetSts().AsTime(), target)
+		key = fmt.Sprintf("%020d.%09d", seconds, nanos)
+	}
+	return sorter.Add(ctx, fmt.Sprintf("%s\t%020d\t%s", key, seq, b))
+}
+
+func emitSorted(ctx context.Context, sorter *Sorter, send func(*Capture) error) error {
+	var err error
+	r, w := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		e := sorter.WriteTo(ctx, w)
+		_ = w.CloseWithError(e)
+		done <- e
+	}()
+	br := bufio.NewReader(r)
+	for {
+		line, e := readSortLine(br)
+		if e == io.EOF {
+			break
+		}
+		if e != nil {
+			err = e
+			break
+		}
+		parts := strings.SplitN(line, "\t", 3)
+		if len(parts) != 3 {
+			err = fmt.Errorf("invalid sort record")
+			break
+		}
+		raw, e := base64.StdEncoding.DecodeString(parts[2])
+		c := &Capture{}
+		if e == nil {
+			e = proto.Unmarshal(raw, c)
+		}
+		if e != nil {
+			err = e
+			break
+		}
+		if e = send(c); e != nil {
+			if !errors.Is(e, errLimit) {
+				err = e
+			}
+			break
+		}
+	}
+	_ = r.Close()
+	sortErr := <-done
+	if err == nil && sortErr != nil && !errors.Is(sortErr, io.ErrClosedPipe) {
+		err = sortErr
+	}
+	return err
 }
 
 func CDXHandler(src QuerySource) http.HandlerFunc { return CDXHandlerWithLimits(src, 10000, 10000) }
@@ -563,57 +588,20 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 		wrote := false
 		ctx := r.Context()
 		pages, e := q.Run(ctx, src, func(c *Capture) error {
-			m, e := CDXJProperties(c)
-			if e != nil {
-				return e
-			}
-			if o.ResolveFilenames != nil {
-				before := m.Filenames()
-				after := before
-				if err := o.ResolveFilenames(ctx, c, &after); err != nil {
-					return err
-				}
-				// Preserve absent, placeholder and extension values unless the backend rewrites them.
-				if before.Capture != after.Capture {
-					m["filename"] = after.Capture
-				}
-				if before.Original != after.Original {
-					m["orig.filename"] = after.Original
-				}
-			}
-			if IsLegacy(q.Output) {
-				b, err := LegacyLine(c, m, q.Output)
-				if err != nil {
-					return err
-				}
-				wrote = true
-				_, err = w.Write(append(b, '\n'))
+			fields, err := CDXJProperties(c)
+			if err != nil {
 				return err
 			}
-			ts := timestamp.Format14(c.GetSts().AsTime())
-			if q.Output == outputJSON {
-				m["urlkey"] = c.GetSsu()
-				m["timestamp"] = ts
+			if err := o.resolveFilenames(ctx, c, fields); err != nil {
+				return err
 			}
-			if len(q.Fields) > 0 {
-				selected := CDXJFields{}
-				for _, f := range q.Fields {
-					if v, ok := m[f]; ok {
-						selected[f] = v
-					}
-				}
-				m = selected
-			}
-			b, e := json.Marshal(m, json.Deterministic(true))
-			if e != nil {
-				return e
-			}
-			if q.Output != outputJSON {
-				b = append([]byte(c.GetSsu()+" "+ts+" "), b...)
+			line, err := q.captureLine(c, fields)
+			if err != nil {
+				return err
 			}
 			wrote = true
-			_, e = w.Write(append(b, '\n'))
-			return e
+			_, err = w.Write(append(line, '\n'))
+			return err
 		})
 		if o.Console {
 			status := consoleStatus{QueryState: *q.State, OverflowSkipped: q.scanInline != nil}
@@ -634,6 +622,53 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 			_ = json.MarshalEncode(jsontext.NewEncoder(w), map[string]int{"pages": pages, paramPageSize: q.PageSize})
 		}
 	}
+}
+
+func (o HTTPQueryOptions) resolveFilenames(ctx context.Context, c *Capture, m CDXJFields) error {
+	if o.ResolveFilenames == nil {
+		return nil
+	}
+	before := m.Filenames()
+	after := before
+	if err := o.ResolveFilenames(ctx, c, &after); err != nil {
+		return err
+	}
+	// Preserve absent, placeholder and extension values unless the backend rewrites them.
+	if before.Capture != after.Capture {
+		m["filename"] = after.Capture
+	}
+	if before.Original != after.Original {
+		m["orig.filename"] = after.Original
+	}
+	return nil
+}
+
+func (q Query) captureLine(c *Capture, m CDXJFields) ([]byte, error) {
+	if IsLegacy(q.Output) {
+		return LegacyLine(c, m, q.Output)
+	}
+	ts := timestamp.Format14(c.GetSts().AsTime())
+	if q.Output == outputJSON {
+		m["urlkey"] = c.GetSsu()
+		m["timestamp"] = ts
+	}
+	if len(q.Fields) > 0 {
+		selected := CDXJFields{}
+		for _, f := range q.Fields {
+			if v, ok := m[f]; ok {
+				selected[f] = v
+			}
+		}
+		m = selected
+	}
+	b, err := json.Marshal(m, json.Deterministic(true))
+	if err != nil {
+		return nil, err
+	}
+	if q.Output != outputJSON {
+		b = append([]byte(c.GetSsu()+" "+ts+" "), b...)
+	}
+	return b, nil
 }
 
 func fieldAlias(field string) string {

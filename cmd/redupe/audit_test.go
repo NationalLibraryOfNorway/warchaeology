@@ -13,13 +13,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	auditcmd "github.com/nationallibraryofnorway/warchaeology/v9/cmd/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/cmdtest"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/recover"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warctest"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	auditcmd "github.com/nationallibraryofnorway/warchaeology/v10/cmd/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/cmdtest"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/recover"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warctest"
 )
 
 // The fixture contains the response and revisit emitted by b385e3ca dedup --repair.

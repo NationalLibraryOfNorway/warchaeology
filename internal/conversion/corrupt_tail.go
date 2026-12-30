@@ -13,7 +13,7 @@ import (
 	"io"
 	"math"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 )
 
 // Only accept direct decoder failures. In particular, a joined close or
@@ -164,7 +164,12 @@ func gzipWARCAt(src io.ReaderAt, pos int64) (bool, error) {
 		_, err = io.ReadFull(z, sig[:])
 		closeErr := z.Close()
 		if err == nil {
-			return string(sig[:]) == warcSignature, closeErr
+			if string(sig[:]) == warcSignature {
+				return true, closeErr
+			}
+			// ReadFull can mask a decoder error returned with the last
+			// byte. Classify it like any other failed signature probe.
+			err = closeErr
 		}
 	}
 	if _, invalid := err.(flate.CorruptInputError); invalid || err == gzip.ErrHeader || err == gzip.ErrChecksum || err == io.EOF || err == io.ErrUnexpectedEOF {

@@ -11,16 +11,16 @@ import (
 	"io"
 	"log/slog"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filter"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/workerpool"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filter"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/workerpool"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -33,6 +33,7 @@ const (
 
 type ValidateOptions struct {
 	paths              []string
+	policy             warc.Policy
 	outputDir          string
 	concurrency        int
 	recordNum          int
@@ -145,6 +146,7 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 
 	o := &ValidateOptions{
 		paths:              fileList,
+		policy:             warc.Policy{Strict: f.WarcRecordOptionFlags.StrictValidation()},
 		continueOnError:    f.ErrorFlags.ContinueOnError(),
 		filter:             filter,
 		hashFunction:       f.HashFunction(),
@@ -171,7 +173,7 @@ func (f ValidateFlags) ToOptions() (_ *ValidateOptions, err error) {
 			return nil, fmt.Errorf("failed to create file index: %w", err)
 		}
 		profile, err := json.Marshal(validationProfile{
-			ReadProfile:    fmt.Sprintf("%s;legacy=%t", f.WarcRecordOptionFlags.ReadProfile(), legacy),
+			ReadProfile:    fmt.Sprintf("%s;legacy=%t", f.WarcRecordOptionFlags.PreservationProfile(), legacy),
 			SequentialGzip: o.sequentialGzip,
 			Force:          o.force,
 			RecordNumber:   o.recordNum,
@@ -202,7 +204,14 @@ func NewCmdValidate() *cobra.Command {
 	var cmd = &cobra.Command{
 		Use:   "validate FILE/DIR ...",
 		Short: "Validate WARC files",
-		Long:  ``,
+		Long: `Validate archive structure and applicable digests. Normal validation requires
+a usable WARC-Type, WARC-Record-ID, WARC-Date and Content-Length. Descriptive
+and relationship defects, including a missing target, produce warnings.
+A complete block with unparseable embedded content produces a warning.
+A stored payload digest that could not be checked produces a separate warning.
+Warnings alone return 0. Validation errors and incomplete scans return 1.
+Use --strict to reject metadata defects and embedded parse failures.
+--lenient skips checks including digest verification and is unsuitable for integrity validation.`,
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			o, err := flags.ToOptions()
 			if err != nil {
@@ -264,7 +273,7 @@ func (o *ValidateOptions) Run(ctx context.Context) (runErr error) {
 		stats := stat.NewStats()
 		var incomplete int
 		defer func() {
-			slog.Info("Total", "files", stats.Files, "errors", stats.Errors, "records", stats.Records, "incomplete", incomplete, "legacyChunkedDigests", stats.Legacy)
+			slog.Info("Total", "files", stats.Files, "errors", stats.Errors, stats.WarningAttrs(), "records", stats.Records, "incomplete", incomplete, "legacyChunkedDigests", stats.Legacy)
 		}()
 
 		for item := range results {
@@ -283,12 +292,12 @@ func (o *ValidateOptions) Run(ctx context.Context) (runErr error) {
 					processingErr = fmt.Errorf("%s: %w", result.Name(), err)
 				}
 				if recordErr, ok := errors.AsType[warc.RecordError](err); ok {
-					slog.Error("Validation error", "error", recordErr.Error(), recordErr.OffsetAttr())
+					slog.Error("Validation error", "error", recordErr.Error(), recordErr.OffsetAttr(), recordErr.DiagnosticAttrs())
 				} else {
 					slog.Error("Validation error", "error", err.Error())
 				}
 			}
-			slog.Info(message, "errors", result.ErrorCount(), "records", result.Records(), "legacyChunkedDigests", result.Legacy())
+			slog.Info(message, "errors", result.ErrorCount(), result.WarningCounts().WarningAttrs(), "records", result.Records(), "legacyChunkedDigests", result.Legacy())
 			stats.Merge(result)
 		}
 		if stats.Errors > 0 && processingErr == nil {
@@ -350,7 +359,7 @@ func (o *ValidateOptions) handleFile(ctx context.Context, fs afero.Fs, path stri
 	}
 	defer func() { resultErr = errors.Join(resultErr, warcFileReader.Close()) }()
 
-	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), result.AddError, nil)
+	raw := warc.ProcessRecords(ctx, warcFileReader.Records(), func(rec gowarc.Record, issue error) { warc.ReportRecovery(rec, result, issue) }, nil)
 	records := warc.Compose(raw, o.filter, o.recordNum, o.recordCount)
 	for record, err := range records {
 		if err != nil {
@@ -361,10 +370,10 @@ func (o *ValidateOptions) handleFile(ctx context.Context, fs afero.Fs, path stri
 		warc.ReportValidation(record, func(issue error) {
 			if legacy, ok := errors.AsType[*gowarc.LegacyChunkedDigestError](issue); ok {
 				result.IncrLegacy()
-				slog.Warn("Legacy chunked payload digest", "path", path, "offset", record.Offset, "error", legacy)
+				warc.Warn(result, warc.ErrorFrom(record, legacy), "legacy-chunked-digest")
 				return
 			}
-			result.AddError(issue)
+			o.policy.Report(record, result, issue)
 		})
 		if err := record.Close(); err != nil {
 			return result, err

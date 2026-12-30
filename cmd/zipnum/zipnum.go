@@ -4,10 +4,10 @@
 package zipnum
 
 import (
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/zipnum/add"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/zipnum/build"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/zipnum/merge"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/zipnum/repartition"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/zipnum/add"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/zipnum/build"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/zipnum/merge"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/zipnum/repartition"
 	"github.com/spf13/cobra"
 )
 

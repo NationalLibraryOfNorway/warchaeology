@@ -8,6 +8,7 @@ import (
 )
 
 type Stats struct {
+	WarningCounts
 	RepairCounts
 	Files            int
 	Records          int64
@@ -26,6 +27,12 @@ func (s *Stats) String() string {
 
 func (s *Stats) Merge(result Result) {
 	s.Files++
+	w := result.WarningCounts()
+	s.Warnings += w.Warnings
+	s.RawBlocks += w.RawBlocks
+	s.MetadataWarnings += w.MetadataWarnings
+	s.RelationshipWarnings += w.RelationshipWarnings
+	s.UnverifiedPayloadDigests += w.UnverifiedPayloadDigests
 	c := result.RepairCounts()
 	s.Repairs += c.Repairs
 	s.DependentRepairs += c.DependentRepairs

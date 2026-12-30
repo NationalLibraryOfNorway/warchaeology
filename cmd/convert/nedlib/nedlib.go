@@ -9,19 +9,19 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/version"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
-	"github.com/nationallibraryofnorway/warchaeology/v9/nedlibreader"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v10/nedlibreader"
 	"github.com/spf13/afero"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -98,9 +98,22 @@ func (f ConvertNedlibFlags) ToOptions() (_ *ConvertNedlibOptions, err error) {
 		return nil, fmt.Errorf("failed to read from source file: %w", err)
 	}
 
+	openInputFileHook, err := f.InputHookFlags.ToOpenInputFileHook()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create open input file hook: %w", err)
+	}
+
+	closeInputFileHook, err := f.InputHookFlags.ToCloseInputFileHook()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create close input file hook: %w", err)
+	}
+
 	o := &ConvertNedlibOptions{
-		Paths:           fileList,
-		ContinueOnError: f.ErrorFlags.ContinueOnError(),
+		Concurrency:        f.ConcurrencyFlags.Concurrency(),
+		OpenInputFileHook:  openInputFileHook,
+		CloseInputFileHook: closeInputFileHook,
+		Paths:              fileList,
+		ContinueOnError:    f.ErrorFlags.ContinueOnError(),
 	}
 	defer func() {
 		if err != nil {

@@ -27,20 +27,20 @@ import (
 	"time"
 
 	"github.com/julienschmidt/httprouter"
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/redupe"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/validate"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdxstore"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/fulltext"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/loader"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/server/archiveapi"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/server/coreserver"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testhook"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/zipnum"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/redupe"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/validate"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdxstore"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/fulltext"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/loader"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/server/archiveapi"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/server/coreserver"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testhook"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/zipnum"
 	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 )
@@ -1190,33 +1190,24 @@ func TestIndexRejectsAmbiguousTarBeforePublication(t *testing.T) {
 	}
 }
 
-func TestRepairedConversionResumes(t *testing.T) {
-	for _, command := range []string{"repair", "convert warc -R"} {
-		t.Run(command, func(t *testing.T) {
-			out := t.TempDir()
-			args := append(strings.Fields(command), "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc")
-			// Both modes report the short separator. Deprecated conversion
-			// also reports four original digest mismatches.
-			want := "completed with 1 error"
-			if command != "repair" {
-				want = "completed with 5 errors"
-			}
-			if err := executeCaptureCommand(t, args...); err == nil || (command == "repair" && !strings.Contains(err.Error(), "invalid end of record marker")) {
-				t.Fatalf("first run: %v", err)
-			}
-			path := filepath.Join(out, "convert.warc")
-			before, err := os.Stat(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), want) {
-				t.Fatalf("cached diagnostics: %v", err)
-			}
-			after, err := os.Stat(path)
-			if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
-				t.Fatalf("output changed on retry: %v", err)
-			}
-		})
+func TestRepairResumes(t *testing.T) {
+	out := t.TempDir()
+	args := []string{"repair", "--one-to-one", "--keep-index", "--compress=false", "--min-disk-free=0", "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/convert.warc"}
+	// Repair corrects the digest mismatches but still reports the short separator.
+	if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "invalid end of record marker") {
+		t.Fatalf("first run: %v", err)
+	}
+	path := filepath.Join(out, "convert.warc")
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), "completed with 1 error") {
+		t.Fatalf("cached diagnostics: %v", err)
+	}
+	after, err := os.Stat(path)
+	if err != nil || !os.SameFile(before, after) || before.ModTime() != after.ModTime() {
+		t.Fatalf("output changed on retry: %v", err)
 	}
 }
 
@@ -1917,7 +1908,7 @@ func TestRedupeRestartRejectsChangedInputs(t *testing.T) {
 }
 
 func TestDedupMissingDigestModes(t *testing.T) {
-	for _, mode := range []string{"default", "--add-missing-digests", "-R", "both", "config"} {
+	for _, mode := range []string{"default", "--add-missing-digests"} {
 		t.Run(mode, func(t *testing.T) {
 			out, work := t.TempDir(), t.TempDir()
 			path := filepath.Join(t.TempDir(), "source.warc")
@@ -1940,36 +1931,11 @@ func TestDedupMissingDigestModes(t *testing.T) {
 				t.Fatal(err)
 			}
 			args := []string{"dedup", "--one-to-one", "--compress=false", "--deterministic", "--min-size-gain=0", "--index-dir", work, "--output-dir", out, path}
-			switch mode {
-			case "both":
-				args = append(args, "-R", "--add-missing-digests")
-			case "config":
-				cfg := filepath.Join(work, "config.yaml")
-				if err := os.WriteFile(cfg, []byte("repair: true\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
-				args = append(args, "--config", cfg)
-			case "default":
-			default:
+			if mode != "default" {
 				args = append(args, mode)
 			}
-			viper.Reset()
-			t.Cleanup(viper.Reset)
-			app := newTestApplication()
-			var diagnostics bytes.Buffer
-			app.Root.SetErr(&diagnostics)
-			app.Root.SetArgs(args)
-			app.Root.SetOut(io.Discard)
-			if err := app.Execute(); err == nil {
+			if err := executeCaptureCommand(t, args...); err == nil {
 				t.Fatal("contradictory digest passed")
-			}
-			legacy := mode == "-R" || mode == "both" || mode == "config"
-			wantWarnings := 0
-			if legacy {
-				wantWarnings = 1
-			}
-			if strings.Count(diagnostics.String(), "deprecated:") != wantWarnings {
-				t.Fatalf("unexpected diagnostic %s", diagnostics.String())
 			}
 			data, err := os.ReadFile(filepath.Join(out, "source.warc"))
 			if err != nil {
@@ -2414,40 +2380,36 @@ func TestLegacyRequestConversion(t *testing.T) {
 }
 
 func TestDedupMalformedChunkMissingDigest(t *testing.T) {
-	for _, mode := range []string{"--add-missing-digests", "-R"} {
-		t.Run(mode, func(t *testing.T) {
-			src := filepath.Join(t.TempDir(), "source.warc")
-			out := t.TempDir()
-			header := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
-			bad := header + "5\r\nab"
-			var input strings.Builder
-			for i, block := range []string{bad, header + "0\r\n\r\n"} {
-				fmt.Fprintf(&input, "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-%012d>\r\nWARC-Date: 2022-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/%d\r\nContent-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", i, i, len(block), block)
-			}
-			if err := os.WriteFile(src, []byte(input.String()), 0600); err != nil {
-				t.Fatal(err)
-			}
-			logPath := filepath.Join(t.TempDir(), "dedup.log")
-			err := executeCaptureCommand(t, "dedup", mode, "--log-file", logPath, "--one-to-one", "--compress=false", "--index-dir", t.TempDir(), "--output-dir", out, src)
-			data, readErr := os.ReadFile(filepath.Join(out, "source.warc"))
-			if readErr != nil {
-				t.Fatal(readErr)
-			}
-			recs := strings.Split(string(data), "WARC-Type: response\r\n")
-			if len(recs) != 3 || !strings.Contains(recs[1], bad+"\r\n\r\n") || strings.Contains(recs[1], "WARC-Payload-Digest:") || strings.Contains(recs[1], "WARC-Block-Digest:") || !strings.Contains(recs[2], fmt.Sprintf("WARC-Payload-Digest: sha256:%x", sha256.Sum256(nil))) {
-				t.Fatalf("unexpected output: %s", data)
-			}
-			log, logErr := os.ReadFile(logPath)
-			if logErr != nil {
-				t.Fatal(logErr)
-			}
-			if bytes.Count(log, []byte("retained raw block")) != 1 || bytes.Contains(log, []byte("Validation error")) {
-				t.Fatalf("raw pass-through diagnostics: %s", log)
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-		})
+	src := filepath.Join(t.TempDir(), "source.warc")
+	out := t.TempDir()
+	header := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+	bad := header + "5\r\nab"
+	var input strings.Builder
+	for i, block := range []string{bad, header + "0\r\n\r\n"} {
+		fmt.Fprintf(&input, "WARC/1.1\r\nWARC-Type: response\r\nWARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-%012d>\r\nWARC-Date: 2022-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/%d\r\nContent-Type: application/http; msgtype=response\r\nContent-Length: %d\r\n\r\n%s\r\n\r\n", i, i, len(block), block)
+	}
+	if err := os.WriteFile(src, []byte(input.String()), 0600); err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "dedup.log")
+	err := executeCaptureCommand(t, "dedup", "--add-missing-digests", "--log-file", logPath, "--one-to-one", "--compress=false", "--index-dir", t.TempDir(), "--output-dir", out, src)
+	data, readErr := os.ReadFile(filepath.Join(out, "source.warc"))
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	recs := strings.Split(string(data), "WARC-Type: response\r\n")
+	if len(recs) != 3 || !strings.Contains(recs[1], bad+"\r\n\r\n") || strings.Contains(recs[1], "WARC-Payload-Digest:") || strings.Contains(recs[1], "WARC-Block-Digest:") || !strings.Contains(recs[2], fmt.Sprintf("WARC-Payload-Digest: sha256:%x", sha256.Sum256(nil))) {
+		t.Fatalf("unexpected output: %s", data)
+	}
+	log, logErr := os.ReadFile(logPath)
+	if logErr != nil {
+		t.Fatal(logErr)
+	}
+	if bytes.Count(log, []byte("retained raw block")) != 1 || bytes.Contains(log, []byte("Validation error")) {
+		t.Fatalf("raw pass-through diagnostics: %s", log)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -2687,38 +2649,29 @@ func TestRepairFlagRegistration(t *testing.T) {
 		if (flags.Lookup("only") != nil) != standalone {
 			t.Errorf("%s: unexpected --only registration", name)
 		}
-		repair := flags.Lookup("repair")
-		if (repair == nil) != standalone || flags.ShorthandLookup("R") != repair {
+		if flags.Lookup("repair") != nil || flags.ShorthandLookup("R") != nil {
 			t.Errorf("%s: unexpected --repair/-R registration", name)
 		}
 	}
 }
 
-func TestConversionRepairWarnings(t *testing.T) {
-	for _, tc := range []struct {
-		command  string
-		env      string
-		warnings int
-	}{
-		{"convert warc --repair", "false", 1},
-		{"convert warc", "true", 1},
-		{"convert warc --repair=false", "true", 0},
-		{"repair", "true", 0},
-	} {
-		t.Run(tc.command, func(t *testing.T) {
-			viper.Reset()
-			t.Cleanup(viper.Reset)
-			t.Setenv("WARC_REPAIR", tc.env)
-			app := newTestApplication()
-			var diagnostics bytes.Buffer
-			app.Root.SetErr(&diagnostics)
-			app.Root.SetArgs(append(strings.Fields(tc.command), "--output-dir", t.TempDir(), "--min-disk-free=0", "../testdata/warc/single-record.warc"))
-			if err := app.Execute(); err != nil {
-				t.Fatal(err)
-			}
-			if strings.Count(diagnostics.String(), "deprecated:") != tc.warnings {
-				t.Fatalf("unexpected diagnostics %s", diagnostics.String())
-			}
-		})
+func TestRemovedRepairOptions(t *testing.T) {
+	for _, command := range []string{"convert warc", "dedup"} {
+		for _, tc := range []struct{ option, want string }{
+			{"--repair", "unknown flag: --repair"},
+			{"--repair=false", "unknown flag: --repair"},
+			{"-R", "unknown shorthand flag: 'R'"},
+		} {
+			t.Run(command+"/"+tc.option, func(t *testing.T) {
+				out := t.TempDir()
+				args := append(strings.Fields(command), tc.option, "--output-dir", out, "--index-dir", t.TempDir(), "../testdata/warc/single-record.warc")
+				if err := executeCaptureCommand(t, args...); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("expected %q, got %v", tc.want, err)
+				}
+				if files, err := os.ReadDir(out); err != nil || len(files) != 0 {
+					t.Fatalf("unexpected output %v, error %v", files, err)
+				}
+			})
+		}
 	}
 }

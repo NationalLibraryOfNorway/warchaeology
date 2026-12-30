@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/julienschmidt/httprouter"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/server/api"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/server/api"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 	whatwgUrl "github.com/nationallibraryofnorway/whatwg-url/url"
 )
 

@@ -6,8 +6,8 @@ package cdx
 import (
 	"encoding/json/v2"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 )
 
 type Pywb struct{ *schema.Cdx }

@@ -13,8 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/wacz"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/wacz"
 )
 
 func TestDirectWACZRoutes(t *testing.T) {

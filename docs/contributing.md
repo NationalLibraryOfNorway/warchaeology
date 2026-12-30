@@ -10,6 +10,20 @@ Use Go 1.27 or later. CI uses Go 1.27.3.
 go build -o warc
 ```
 
+## Package boundaries
+
+Keep shared flag parsing, configuration and command setup in `cmd/internal`.
+For example, `cmd/internal/flag` parses `--incomplete-tail`, and
+`cmd/internal/warccommand` turns command settings into options for the
+conversion runner. Helpers specific to one command family can live under
+that family's own `internal` directory.
+
+Keep reusable processing in the repository's root `internal` directory.
+`internal/conversion` runs file processing, tail recovery, publication and
+checkpointing. `internal/warc` handles individual records. Pass settings into
+these packages as Go values so they remain independent of command packages,
+Cobra, pflag and Viper.
+
 ## Run tests
 
 Use the ordinary suite for development and push checks.

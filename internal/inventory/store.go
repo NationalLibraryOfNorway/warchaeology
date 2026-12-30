@@ -11,8 +11,8 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/storagecodec"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/storagecodec"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 )
 
 // Store holds the inventory of record occurrences and its lookup indexes.

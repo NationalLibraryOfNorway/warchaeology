@@ -7,7 +7,7 @@ package schema;
 
 import "google/protobuf/timestamp.proto";
 
-option go_package = "github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/schema";
+option go_package = "github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx/schema";
 
 message FileInfo {
   // Filename

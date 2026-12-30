@@ -12,8 +12,8 @@ import (
 	"os"
 	"testing"
 
-	archivefs "github.com/nationallibraryofnorway/warchaeology/v9/internal/fs"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
+	archivefs "github.com/nationallibraryofnorway/warchaeology/v10/internal/fs"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
 	"github.com/spf13/afero"
 )
 

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
+	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/whatwg-url/url"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -74,9 +74,13 @@ func (f WarcRecordOptionFlags) ToWarcRecordOptions() []gowarc.WarcRecordOption {
 	return f.recordOptions(false)
 }
 
+func (f WarcRecordOptionFlags) PreservationProfile() string {
+	return f.ReadProfile() + ";preservation=3"
+}
+
 // ReadProfile identifies the parser and validation rules used for a retained scan.
 func (f WarcRecordOptionFlags) ReadProfile() string {
-	return fmt.Sprintf("gowarc=6.1;strict=%t;lenient=%t;lax-host-parsing=%t", f.StrictValidation(), f.LenientValidation(), f.LaxHostParsing())
+	return fmt.Sprintf("gowarc=7;strict=%t;lenient=%t;lax-host-parsing=%t", f.StrictValidation(), f.LenientValidation(), f.LaxHostParsing())
 }
 
 // FullReadOptions retains complete blocks on embedded parse failures.

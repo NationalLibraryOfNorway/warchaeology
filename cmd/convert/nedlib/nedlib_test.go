@@ -7,10 +7,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 	"github.com/spf13/afero"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
 
 var (
@@ -57,9 +60,40 @@ func Test(t *testing.T) {
 			defer testcheck.Close(t, o)
 
 			_, err = (conversion.RunOptions{Writer: o.WarcWriterConfig}).ConvertFile(t.Context(), afero.NewOsFs(), filename, o.handleFile)
-			if err != nil && !tt.wantError {
-				t.Fatal(err)
+			if (err != nil) != tt.wantError {
+				t.Fatalf("ConvertFile() error = %v, wantError = %v", err, tt.wantError)
 			}
 		})
+	}
+}
+
+func TestToOptionsInputHooksAndConcurrency(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	f := NewConvertNedlibFlags()
+	cmd := &cobra.Command{Use: "nedlib"}
+	f.AddFlags(cmd)
+	if err := viper.BindPFlags(cmd.Flags()); err != nil {
+		t.Fatal(err)
+	}
+	viper.Set(flag.OutputDir, t.TempDir())
+	viper.Set(flag.TempDir, t.TempDir())
+	if err := cmd.ParseFlags([]string{"--open-input-file-hook=go", "--close-input-file-hook=gofmt", "--concurrency=3"}); err != nil {
+		t.Fatal(err)
+	}
+
+	o, err := f.ToOptions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer testcheck.Close(t, o)
+	if got := o.OpenInputFileHook.Path(); got != "go" {
+		t.Errorf("open hook = %q, want go", got)
+	}
+	if got := o.CloseInputFileHook.Path(); got != "gofmt" {
+		t.Errorf("close hook = %q, want gofmt", got)
+	}
+	if o.Concurrency != 3 {
+		t.Errorf("concurrency = %d, want 3", o.Concurrency)
 	}
 }

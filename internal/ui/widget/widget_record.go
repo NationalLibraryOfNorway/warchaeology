@@ -7,7 +7,7 @@ import (
 	"errors"
 
 	"github.com/awesome-gocui/gocui"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/ui/model"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/ui/model"
 )
 
 type RecordWidget struct {

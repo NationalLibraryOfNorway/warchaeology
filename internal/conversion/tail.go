@@ -13,11 +13,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
-	"github.com/spf13/cobra"
-	"github.com/spf13/viper"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -29,27 +27,12 @@ const (
 	Salvage TailPolicy = "salvage"
 )
 
-func AddTailFlag(cmd *cobra.Command) {
-	cmd.Flags().String("incomplete-tail", string(Reject), "handle a damaged final record (reject, drop, salvage). Successful drop or salvage warns and exits 0 unless other errors occur")
-}
-
-func TailFromFlags() (TailPolicy, error) {
-	p := TailPolicy(viper.GetString("incomplete-tail"))
-	switch p {
-	case Reject, Drop, Salvage:
-		return p, nil
-	default:
-		return "", fmt.Errorf("invalid --incomplete-tail %q (expected reject, drop or salvage)", p)
-	}
-}
-
 // Recovery is scoped to a single input. A replacement is always the last record.
 type Recovery struct {
 	AlignedWARC     io.ReaderAt
 	Format          string
 	Policy          TailPolicy
 	Builder         []gowarc.WarcRecordOption
-	Repair          bool
 	PreserveVersion bool
 	DeferFallback   bool
 }
@@ -68,18 +51,9 @@ func hasRecovery(r stat.Result) bool {
 	return ok && (res.Tail != "" || res.gaps > 0)
 }
 
-func (o RunOptions) publishable(r stat.Result) bool {
-	if o.Repair || r.ErrorCount() == 0 {
-		return true
-	}
-	// --force may publish despite skipped gaps, but still exits nonzero.
-	res, ok := r.(*Result)
-	return ok && res.ErrorCount() == res.gaps
-}
-
 func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, error], path string, result *Result) iter.Seq2[gowarc.Record, error] {
 	warn := warc.LogRecovery(path)
-	report := func(finding error) {
+	report := func(rec gowarc.Record, finding error) {
 		if gap, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
 			result.gaps++
 			result.skippedBytes += gap.Count
@@ -87,10 +61,8 @@ func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, e
 		} else if r.DeferFallback {
 			// Classify raw block findings after record selection.
 			return
-		} else if r.Repair {
-			result.AddError(finding)
 		} else {
-			warn(finding)
+			warc.ReportRecovery(rec, result, finding)
 		}
 	}
 	return warc.ProcessRecords(ctx, input, report, func(rec gowarc.Record, cause error) (gowarc.WarcRecord, error) {

@@ -11,6 +11,7 @@ Deduplicate WARC files.
 
 Use --add-missing-digests to calculate absent labels during this pass.
 Only selected records with verified payload digests are eligible for deduplication.
+Records with unparsed content or missing target URIs are copied without deduplication.
 Use the output only after dedup exits successfully, including output copied by hooks.
 If the run fails or is interrupted, discard its output and rerun with fresh output and indexes.
 Use warc audit COLLECTION to verify revisit targets in existing output.
@@ -27,6 +28,7 @@ warc dedup FILE/DIR ... [flags]
                                                WARC_COMMAND contains the subcommand name
                                                WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
                                                WARC_FILE_NAME contains the file name of the input file
+                                               WARC_WARNING_COUNT contains the validation warning count when positive
                                                WARC_ERROR_COUNT contains the number of errors found if the file was validated and the validation failed
       --close-output-file-hook string      command to run after closing each output file; the command receives these environment variables:
                                                WARC_COMMAND contains the subcommand name
@@ -43,7 +45,7 @@ warc dedup FILE/DIR ... [flags]
   -C, --concurrent-writers int             maximum number of WARC files written concurrently.
                                            This may create at least this many output files even with a single input file. (default 16)
       --continue-on-error[=true|false]     continue processing remaining files and directories after errors
-      --default-date string                fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-21")
+      --default-date string                fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-29")
       --deterministic[=true|false]         force deterministic execution order (single worker and sorted input paths)
       --file-size string                   maximum size of each WARC output file (default "1GB")
       --flush[=true|false]                 sync each WARC file to disk after every record
@@ -84,7 +86,6 @@ warc dedup FILE/DIR ... [flags]
   -p, --prefix string                      filename prefix for generated WARC files
       --record-types strings               comma separated list of record types to deduplicate. Other record types are written as is. (default [response,resource])
   -r, --recursive[=true|false]             walk input directories recursively
-  -R, --repair[=true|false]                deprecated: attempt record repair (see warc repair and dedup --add-missing-digests)
       --source-file-list string            path to a file listing input paths, one per line
       --strict[=true|false]                fail on the first validation error
       --subdir-pattern string              pattern used to create output subdirectories.

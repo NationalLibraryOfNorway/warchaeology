@@ -17,6 +17,10 @@ Hook context is passed through environment variables such as:
 - `WARC_SRC_FILE_NAME` (output hooks)
 - `WARC_SIZE`, `WARC_INFO_ID`, `WARC_HASH`, `WARC_ERROR_COUNT` (close hooks when available)
 
+The close-input hook receives `WARC_WARNING_COUNT` when validation warnings
+are present. Treat a missing count as zero. Warnings do not increase
+`WARC_ERROR_COUNT`. Repair actions and recovered tails have separate log counters.
+
 A non-zero exit code is treated as an error.
 
 ## Hooks during yearly reconstruction

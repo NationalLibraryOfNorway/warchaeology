@@ -15,13 +15,13 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/inventory"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/version"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcdigest"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/inventory"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/version"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcdigest"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 )
 
 const (

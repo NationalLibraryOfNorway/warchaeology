@@ -17,15 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	auditcmd "github.com/nationallibraryofnorway/warchaeology/v9/cmd/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/cmdtest"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/audit"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testcheck"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/testhook"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warctest"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	auditcmd "github.com/nationallibraryofnorway/warchaeology/v10/cmd/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/cmdtest"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/audit"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testcheck"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/testhook"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warctest"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 	"github.com/spf13/afero"
 	"github.com/spf13/viper"
 )
@@ -75,57 +75,39 @@ var (
 )
 
 func TestConvertArcFile(t *testing.T) {
-	tests := []struct {
-		name      string
-		wantError bool
-	}{
-		{
-			name: filepath.Join(testDataDir, "warc", "dedup.warc"),
-		},
+	filename, err := filepath.Abs(filepath.Join(testDataDir, "warc", "dedup.warc"))
+	if err != nil {
+		t.Fatalf("failed to get absolute path: %v", err)
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			filename, err := filepath.Abs(tt.name)
-			if err != nil {
-				t.Fatalf("failed to get absolute path: %v", err)
-			}
+	warcWriterConfig, err := warcwriterconfig.New("test",
+		warcwriterconfig.WithBufferTmpDir(t.TempDir()),
+		warcwriterconfig.WithOutDir(t.TempDir()),
+		warcwriterconfig.WithCompress(false),
+	)
+	if err != nil {
+		t.Fatalf("failed to create warc writer config: %v", err)
+	}
 
-			warcWriterConfig, err := warcwriterconfig.New("test",
-				warcwriterconfig.WithBufferTmpDir(t.TempDir()),
-				warcwriterconfig.WithOutDir(t.TempDir()),
-				warcwriterconfig.WithCompress(false),
-			)
-			if err != nil {
-				t.Fatalf("failed to create warc writer config: %v", err)
-			}
+	digestIndex, err := index.NewDigestIndex(t.TempDir(), false, true)
+	if err != nil {
+		_ = warcWriterConfig.Close()
+		t.Fatalf("failed to create digest index: %v", err)
+	}
 
-			digestIndex, err := index.NewDigestIndex(t.TempDir(), false, true)
-			if err != nil {
-				_ = warcWriterConfig.Close()
-				t.Fatalf("failed to create digest index: %v", err)
-			}
+	o := &DedupOptions{
+		WarcWriterConfig: warcWriterConfig,
+		DigestIndex:      digestIndex,
+	}
+	defer testcheck.Close(t, o)
 
-			o := &DedupOptions{
-				WarcWriterConfig: warcWriterConfig,
-				DigestIndex:      digestIndex,
-			}
-			defer testcheck.Close(t, o)
-
-			result, err := o.handleFile(t.Context(), afero.NewOsFs(), filename)
-			if err != nil {
-				if !tt.wantError {
-					t.Fatal(err)
-				}
-			}
-			if !tt.wantError && result.ErrorCount() > 0 {
-				for _, err := range result.Errors() {
-					t.Error(err)
-				}
-			} else if tt.wantError && result.ErrorCount() == 0 {
-				t.Errorf("readFile() expected error, got none")
-			}
-		})
+	result, err := o.handleFile(t.Context(), afero.NewOsFs(), filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The retained revisit lacks its required WARC-Profile.
+	if result.ErrorCount() != 0 || result.WarningCounts().RelationshipWarnings != 1 {
+		t.Fatalf("errors %v warnings %+v", result.Errors(), result.WarningCounts())
 	}
 }
 

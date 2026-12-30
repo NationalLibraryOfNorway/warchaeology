@@ -17,15 +17,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/bytesize"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/diskspace"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filewalker"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/hooks"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/index"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/workerpool"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/bytesize"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/diskspace"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/hooks"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/index"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/workerpool"
 	"github.com/spf13/afero"
 )
 
@@ -39,8 +40,25 @@ type RunOptions struct {
 	Concurrency int
 	MinimumFree bytesize.Size
 	Continue    bool
-	Repair      bool
+	Publication PublicationPolicy
 	outputErr   error
+}
+
+// PublicationPolicy governs completed files. Processing and I/O failures always block publication.
+type PublicationPolicy int
+
+const (
+	RequireValidRecords PublicationPolicy = iota
+	PublishWithRecordErrors
+)
+
+func (o RunOptions) publishable(r stat.Result) bool {
+	if o.Publication == PublishWithRecordErrors || r.ErrorCount() == 0 {
+		return true
+	}
+	// --force may publish despite skipped gaps, but still exits nonzero.
+	res, ok := r.(*Result)
+	return ok && res.ErrorCount() == res.gaps
 }
 
 func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler) error {
@@ -89,7 +107,7 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 			if err != nil || !o.publishable(result) {
 				publicationBlocked = true
 				failedFiles++
-			} else if o.Repair && result.ErrorCount() > 0 {
+			} else if o.Publication == PublishWithRecordErrors && result.ErrorCount() > 0 {
 				// A preserved record can be written despite a failed repair.
 				failedFiles++
 			}
@@ -103,7 +121,11 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 				}
 			}
 			for _, issue := range result.Errors() {
-				slog.Error("Conversion error", "path", path, "error", issue)
+				if recordErr, ok := errors.AsType[warc.RecordError](issue); ok {
+					slog.Error("Conversion error", "path", path, "error", issue, recordErr.DiagnosticAttrs(), recordErr.OffsetAttr())
+				} else {
+					slog.Error("Conversion error", "path", path, "error", issue)
+				}
 				if processingErr == nil || diskspace.Exhausted(issue) {
 					processingErr = fmt.Errorf("%s: %w", path, issue)
 				}
@@ -118,7 +140,7 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 			} else if completed.cached {
 				message = "Skipped already converted file"
 			}
-			slog.Info(message, "path", path, "records", result.Records(), "errors", result.ErrorCount(), "repaired", result.Repaired(), "legacyChunkedDigests", result.Legacy())
+			slog.Info(message, "path", path, "records", result.Records(), "errors", result.ErrorCount(), result.WarningCounts().WarningAttrs(), "repaired", result.Repaired(), "legacyChunkedDigests", result.Legacy())
 			if completed.key != "" {
 				pending[completed.key] = completed
 			}
@@ -130,6 +152,7 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 	pool.CloseWait()
 	slog.Info("Total", "files", stats.Files, "records", stats.Records, "errors", stats.Errors,
 		"dropped", dropped, "salvaged", salvaged, "skippedBytes", skippedBytes, "failedFiles", failedFiles,
+		stats.WarningAttrs(),
 		"repaired", stats.Repaired, "legacyChunkedDigests", stats.Legacy, "repairs", stats.Repairs,
 		"dependentRepairs", stats.DependentRepairs, "unselected", stats.Unselected, "categories", stats.Categories)
 	if stats.Errors > 0 && processingErr == nil {

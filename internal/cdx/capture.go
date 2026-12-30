@@ -16,9 +16,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/cdx/schema"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/timestamp"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/cdx/schema"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/timestamp"
 	"github.com/nationallibraryofnorway/whatwg-url/surt"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )

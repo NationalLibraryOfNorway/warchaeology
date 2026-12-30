@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package warc
+package repair
 
 import (
 	"errors"
@@ -9,16 +9,15 @@ import (
 	"log/slog"
 	"os"
 	"slices"
-	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/convert/internal/conversion"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warc"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/warcwriterconfig"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warc"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/warcwriterconfig"
 )
 
-func (o *ConvertWarcOptions) configureRepair(base []gowarc.WarcRecordOption) {
+func (o *RepairOptions) configureRepair(base []gowarc.WarcRecordOption) {
 	o.verifyOptions = append(base, gowarc.WithPreserveUnsupportedDigests(),
 		gowarc.WithBlockErrorPolicy(gowarc.ErrWarn),
 		gowarc.WithLegacyChunkedDigest(o.only.Has(gowarc.RepairLegacyChunkedDigest)))
@@ -28,11 +27,8 @@ func (o *ConvertWarcOptions) configureRepair(base []gowarc.WarcRecordOption) {
 	o.WarcRecordOptions = append(o.WarcRecordOptions, gowarc.WithFixSyntaxErrors(false), gowarc.WithFixWarcFieldsBlockErrors(false))
 }
 
-// gowarc 6.1 only identifies corrected syntax via RepairedError. When
-// reading without fixes, accept just the two WARC header CRLF diagnostics.
 func headerLineEnding(e *gowarc.SyntaxError) bool {
-	return e.Wrapped == nil && (e.Msg == "missing carriage return" ||
-		e.Line == 1 && strings.HasPrefix(e.Msg, "missing carriage return on line "))
+	return e.Kind == gowarc.MissingCR && (e.Location == gowarc.OuterHeader || e.Location == gowarc.VersionLine)
 }
 
 var errBlockCopy = errors.New("failed to copy retained WARC block")
@@ -86,13 +82,13 @@ func rawFinding(r gowarc.WarcRecord, findings []error) error {
 // Compare typed validation evidence across passes. Each input finding can
 // account for at most one output finding, including repeated header fields.
 func sameFinding(a, b error) bool {
-	if _, ok := errors.AsType[*gowarc.RawBlockFallbackError](a); ok {
-		_, match := errors.AsType[*gowarc.RawBlockFallbackError](b)
-		return match
+	if x, ok := errors.AsType[*gowarc.RawBlockFallbackError](a); ok {
+		y, match := errors.AsType[*gowarc.RawBlockFallbackError](b)
+		return match && x.Content == y.Content && x.Kind == y.Kind
 	}
 	if x, ok := errors.AsType[*gowarc.HeaderFieldError](a); ok {
 		y, match := errors.AsType[*gowarc.HeaderFieldError](b)
-		return match && *x == *y
+		return match && x.FieldName == y.FieldName && x.Kind == y.Kind && x.Msg == y.Msg
 	}
 	if x, ok := errors.AsType[*gowarc.DigestError](a); ok {
 		y, match := errors.AsType[*gowarc.DigestError](b)
@@ -140,7 +136,12 @@ func restoreHeader(rec gowarc.Record) []error {
 	return prior
 }
 
-func (o *ConvertWarcOptions) needsBlockEdit(rec gowarc.Record) bool {
+func (o *RepairOptions) needsBlockEdit(rec gowarc.Record) bool {
+	// Unrestricted repair preserves captured content. Editing a retained
+	// block requires an explicit request for that category.
+	if len(o.only) == 0 {
+		return false
+	}
 	for _, issue := range rec.Validation {
 		if _, ok := issue.(*gowarc.RawBlockFallbackError); !ok {
 			continue
@@ -153,7 +154,7 @@ func (o *ConvertWarcOptions) needsBlockEdit(rec gowarc.Record) bool {
 
 // Keep the original alive until verification succeeds. A builder cannot
 // reproduce reader-only findings such as a short record separator.
-func (o *ConvertWarcOptions) stageBlock(rec gowarc.Record, prior []error) (output gowarc.WarcRecord, corrections []*gowarc.RepairedError, retErr error) {
+func (o *RepairOptions) stageBlock(rec gowarc.Record, prior []error) (output gowarc.WarcRecord, corrections []*gowarc.RepairedError, retErr error) {
 	original := rec.WarcRecord
 	opts := append(slices.Clip(o.verifyOptions), gowarc.WithVersion(original.Version()))
 	candidate, actions, err := rebuild(original, append(slices.Clip(opts), o.only.Options()...))
@@ -180,6 +181,9 @@ func (o *ConvertWarcOptions) stageBlock(rec gowarc.Record, prior []error) (outpu
 	if rawFinding(verified, remaining) != nil {
 		return nil, nil, errors.Join(errors.New("repaired block failed to parse"), verified.Close())
 	}
+	if err := verifyLineEdit(original, verified, o.only.Classify(original, rawFinding(original, rec.Validation)) == gowarc.RepairWarcFields); err != nil {
+		return nil, nil, errors.Join(err, verified.Close())
+	}
 	unmatched := slices.Clone(prior)
 	for _, issue := range remaining {
 		if !consumeFinding(unmatched, issue) {
@@ -203,8 +207,17 @@ func (o *ConvertWarcOptions) stageBlock(rec gowarc.Record, prior []error) (outpu
 	return verified, corrections, nil
 }
 
-func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowarc.Record, result stat.Result) (retErr error) {
+func (o *RepairOptions) selective(writer warcwriterconfig.Writer, rec gowarc.Record, result stat.Result) (retErr error) {
 	output, findings := rec.WarcRecord, rec.Validation
+	retained := rawFinding(output, findings) != nil
+	var before blockFingerprint
+	if retained {
+		var err error
+		before, err = fingerprint(output)
+		if err != nil {
+			return err
+		}
+	}
 	var corrections []*gowarc.RepairedError
 	for _, issue := range findings {
 		if syntax, ok := issue.(*gowarc.SyntaxError); ok {
@@ -218,7 +231,8 @@ func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowar
 			}
 		}
 	}
-	if o.needsBlockEdit(rec) {
+	editBlock := o.needsBlockEdit(rec)
+	if editBlock {
 		findings = restoreHeader(rec)
 		verified, actions, err := o.stageBlock(rec, findings)
 		if verified != nil {
@@ -234,7 +248,7 @@ func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowar
 			corrections = append(corrections, actions...)
 		}
 	}
-	if !o.preserveVersion && output.Version() != o.WarcWriterConfig.WarcVersion {
+	if !o.PreserveVersion && output.Version() != o.WarcWriterConfig.WarcVersion {
 		opts := append(slices.Clip(o.verifyOptions), gowarc.WithVersion(o.WarcWriterConfig.WarcVersion))
 		converted, issues, err := rebuild(output, opts)
 		if err != nil {
@@ -261,21 +275,35 @@ func (o *ConvertWarcOptions) selective(writer warcwriterconfig.Writer, rec gowar
 		if !o.only.Has(category) {
 			result.RepairCounts().Unselected++
 		}
-		result.AddError(warc.ErrorFrom(rec, issue))
+		o.Policy.Report(rec, result, warc.ErrorFrom(rec, issue))
 	}
 	if issue := rawFinding(output, findings); issue != nil {
-		selected := o.only.Has(o.only.Classify(output, issue))
+		payload := o.only.RequestedPayloadRepair(output)
+		selected := payload != "" || o.only.Has(o.only.Classify(output, issue))
 		if len(o.only) > 0 && !selected {
 			result.RepairCounts().Unselected++
 		}
-		if (!selected || len(o.only) == 0) && output.Type() == gowarc.Request && warc.UnparsedHTTP(output) {
-			warc.LogRecovery(result.Name())(warc.ErrorFrom(rec, issue))
-		} else {
-			result.AddError(warc.ErrorFrom(rec, issue))
+		warc.ReportRecovery(rec, result, warc.ErrorFrom(rec, issue))
+		if payload != "" && !editBlock {
+			result.AddError(warc.ErrorFrom(rec, fmt.Errorf("requested %s requires an unavailable payload", payload)))
+		}
+	}
+	var after blockFingerprint
+	if retained {
+		var err error
+		after, err = fingerprint(output)
+		if err != nil {
+			return err
+		}
+		if !editBlock && before != after {
+			return errors.New("unexpected change to retained block")
 		}
 	}
 	if err := conversion.WriteRecord(writer, output, result); err != nil {
 		return err
+	}
+	if retained {
+		logBlock(rec, result.Name(), before, after)
 	}
 	reportCorrections(rec, result, corrections)
 	return nil

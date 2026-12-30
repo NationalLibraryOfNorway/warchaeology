@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package warc
+package repair
 
 import (
 	"crypto/sha256"
@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/cmd/internal/flag"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/stat"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/warccommand"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/stat"
 )
 
 type probeWriter struct {
@@ -87,7 +87,7 @@ func TestSelectiveOpenSpillSize(t *testing.T) {
 	}
 }
 
-func repairFixture(mode string, size int) (string, flag.RepairSelection) {
+func repairFixture(mode string, size int) (string, selection) {
 	entity := strings.Repeat("x", size)
 	body := fmt.Sprintf("%x\r\n%s\r\n0\r\n\r\n", len(entity), entity)
 	block := "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n" + body
@@ -96,16 +96,16 @@ func repairFixture(mode string, size int) (string, flag.RepairSelection) {
 		return fmt.Sprintf("WARC-Payload-Digest: sha256:%x\r\n", sha256.Sum256([]byte(value)))
 	}
 	digest := label(body)
-	only := flag.RepairSelection{gowarc.RepairLegacyChunkedDigest: true}
+	only := selection{gowarc.RepairLegacyChunkedDigest: true}
 	switch mode {
 	case "clean":
 		digest = label(entity)
 	case "incorrect":
 		digest = label("incorrect")
-		only = flag.RepairSelection{gowarc.RepairIncorrectDigests: true}
+		only = selection{gowarc.RepairIncorrectDigests: true}
 	case "missing":
 		digest = ""
-		only = flag.RepairSelection{gowarc.RepairMissingDigests: true}
+		only = selection{gowarc.RepairMissingDigests: true}
 	case "combined":
 		only[gowarc.RepairMissingDigests] = true
 		only[gowarc.RepairSyntax] = true
@@ -114,12 +114,12 @@ func repairFixture(mode string, size int) (string, flag.RepairSelection) {
 		kind, media = "metadata", "application/warc-fields"
 		block = "Foo: bar\n" + strings.Repeat("Bar: "+strings.Repeat("x", 1017)+"\r\n", size/1024)
 		digest = fmt.Sprintf("WARC-Block-Digest: sha256:%x\r\n", sha256.Sum256([]byte(block)))
-		only = flag.RepairSelection{gowarc.RepairWarcFields: true}
+		only = selection{gowarc.RepairWarcFields: true}
 	}
 	return fmt.Sprintf("WARC/1.1\r\nWARC-Type: %s\r\nWARC-Record-ID: <urn:uuid:20add669-b781-4c66-977c-000000000001>\r\nWARC-Date: 2022-01-01T00:00:00Z\r\nWARC-Target-URI: https://example.org/\r\nContent-Type: %s\r\n%sContent-Length: %d\r\n\r\n%s\r\n\r\n", kind, media, digest, len(block), block), only
 }
 
-func measureRepair(t testing.TB, o *ConvertWarcOptions, input, dir, mode string) probeWriter {
+func measureRepair(t testing.TB, o *RepairOptions, input, dir, mode string) probeWriter {
 	reader, err := gowarc.NewReader(strings.NewReader(input), gowarc.ReaderConfig{}, o.WarcRecordOptions...)
 	if err != nil {
 		t.Fatal(err)
@@ -152,7 +152,7 @@ func TestSelectiveDiskBacked(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			dir := t.TempDir()
 			input, only := repairFixture(mode, 4096)
-			o := &ConvertWarcOptions{only: only, preserveVersion: true}
+			o := &RepairOptions{only: only, Options: warccommand.Options{PreserveVersion: true}}
 			o.configureRepair([]gowarc.WarcRecordOption{gowarc.WithRawBlockFallback(), gowarc.WithBufferMaxMemBytes(1), gowarc.WithBufferTmpDir(dir)})
 			w := measureRepair(t, o, input, dir, mode)
 			if mode != "fields" && (w.files != 1 || w.spill == 0) {
@@ -174,7 +174,7 @@ func BenchmarkSelectiveRepair(b *testing.B) {
 			b.Run(fmt.Sprintf("%s/%d", mode, size), func(b *testing.B) {
 				dir := b.TempDir()
 				input, only := repairFixture(mode, size)
-				o := &ConvertWarcOptions{only: only, preserveVersion: true}
+				o := &RepairOptions{only: only, Options: warccommand.Options{PreserveVersion: true}}
 				o.configureRepair([]gowarc.WarcRecordOption{gowarc.WithRawBlockFallback(), gowarc.WithBufferTmpDir(dir)})
 				w := measureRepair(b, o, input, dir, mode)
 				b.SetBytes(int64(len(input)))

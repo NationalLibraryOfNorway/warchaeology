@@ -13,8 +13,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nationallibraryofnorway/gowarc/v6"
-	"github.com/nationallibraryofnorway/warchaeology/v9/internal/filter"
+	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filter"
 )
 
 // NewReader applies CLI scan settings. Exact lookups bypass recovery.
@@ -62,12 +62,12 @@ func ReportValidation(rec gowarc.Record, report func(error)) {
 // for consumers that need to distinguish raw and parsed blocks. Consumers own
 // successful reads. A terminal error carries only metadata.
 func Records(ctx context.Context, reader *gowarc.Reader, report func(error)) iter.Seq2[gowarc.Record, error] {
-	return ProcessRecords(ctx, reader.Records(), report, nil)
+	return ProcessRecords(ctx, reader.Records(), func(_ gowarc.Record, err error) { report(err) }, nil)
 }
 
 // ProcessRecords lets conversion inspect a terminal record before it is closed.
 // The callback borrows the input and can return a fresh replacement or omit it.
-func ProcessRecords(ctx context.Context, input iter.Seq2[gowarc.Record, error], report func(error), terminal func(gowarc.Record, error) (gowarc.WarcRecord, error)) iter.Seq2[gowarc.Record, error] {
+func ProcessRecords(ctx context.Context, input iter.Seq2[gowarc.Record, error], report func(gowarc.Record, error), terminal func(gowarc.Record, error) (gowarc.WarcRecord, error)) iter.Seq2[gowarc.Record, error] {
 	return func(yield func(gowarc.Record, error) bool) {
 		if err := ctx.Err(); err != nil {
 			yield(gowarc.Record{}, err)
@@ -77,9 +77,9 @@ func ProcessRecords(ctx context.Context, input iter.Seq2[gowarc.Record, error], 
 			for _, finding := range rec.Validation {
 				switch cause := finding.(type) {
 				case *gowarc.SkippedBytesError:
-					report(ErrorFrom(rec, fmt.Errorf("gap [%d, %d): %w", rec.Offset-cause.Count, rec.Offset, cause)))
+					report(rec, ErrorFrom(rec, fmt.Errorf("gap [%d, %d): %w", rec.Offset-cause.Count, rec.Offset, cause)))
 				case *gowarc.RawBlockFallbackError:
-					report(ErrorFrom(rec, cause))
+					report(rec, ErrorFrom(rec, cause))
 				}
 			}
 			if err != nil && terminal != nil && ctx.Err() == nil {

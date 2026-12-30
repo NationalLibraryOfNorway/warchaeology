@@ -2,6 +2,55 @@
 title: Migration notes
 ---
 
+## Upgrading from v9 to v10
+
+### Check automation that relies on exit status
+
+Normal validation now accepts complete records with descriptive or
+relationship defects, including missing target URIs, and unreadable embedded
+HTTP or WARC fields. Warnings alone return exit status 0. Core headers,
+framing and applicable integrity checks remain mandatory. Use
+`warc validate --strict` to reject these warnings. Avoid `--lenient` for integrity checks.
+
+By default, `warc repair` preserves these blocks. Request embedded line ending
+changes explicitly with `--only=syntax` or `--only=warc-fields`. An explicit
+repair that cannot be performed safely still fails. Deduplication now reports
+independent validation errors even on record types excluded from duplicate detection.
+
+### Replace deprecated repair flags
+
+`warc convert warc` and `warc dedup` no longer accept `--repair` or `-R`.
+Both commands ignore the old `repair` configuration key and `WARC_REPAIR`
+environment variable. Update jobs that relied on those settings to request
+repairs explicitly.
+
+- Replace `warc convert warc --repair` with `warc repair --output-dir DIR`
+  using the same writer settings and inputs. Both preserve each source
+  record's WARC version by default.
+- Replace `warc dedup --repair` with `warc dedup --add-missing-digests`
+  when only digest labels are missing. For other corrections, run
+  `warc repair` first and deduplicate the verified output.
+
+Use [the preservation guide](./archive-inputs.md#read-damaged-warc-files)
+for minimum fields, warning categories and block comparisons. Keep the
+original files and the logs from each stage.
+Use fresh output and index directories for repair, WARC conversion and
+deduplication when upgrading. Validation rescans when its policy changes.
+Cached results retain counts without replaying
+individual log entries or hooks.
+
+### Update Go imports
+
+Change the module requirement and imports from
+`github.com/nationallibraryofnorway/warchaeology/v9` to
+`github.com/nationallibraryofnorway/warchaeology/v10` and run `go mod tidy`.
+Code passing gowarc values to warchaeology must also use `gowarc/v7`.
+
+If you register individual CLI commands in Go, replace
+`cmd/convert/warc.NewCmdRepair()` with `cmd/repair.NewCmdRepair()`.
+Use `NewCmdConvertWarc()` for conversion. The `Repair` field on
+`ConvertWarcOptions` has been removed.
+
 ## Upgrading from v8 to v9.0.0
 
 ### Update the Go module path
@@ -52,6 +101,7 @@ Change the import prefix from `github.com/nationallibraryofnorway/warchaeology/v
 to `github.com/nationallibraryofnorway/warchaeology/v8`. In `go.mod`, replace
 the v7 requirement with `github.com/nationallibraryofnorway/warchaeology/v8 v8.0.0`
 and run `go mod tidy`.
+Code passing gowarc values to warchaeology must also use `gowarc/v7`.
 
 If you embed the CLI, replace `cmd.NewWarcCommand()` with
 `app := cmd.NewApplication(version, commit, date)`. Configure arguments and
@@ -224,7 +274,7 @@ if your workflow consumes `manifest.jsonl`.
 | `audit COLLECTION --repair-to DIR` | Use `recover COLLECTION --output-dir DIR`. Keep the report, originals and backup arguments. |
 | `redupe --audit` followed by a clean rewrite | Use the preview report to inspect dependencies and add `--verify-payloads` for verified rewrite counts. The rewrite builds a fresh scratch inventory. Start with fresh index and output directories when upgrading from an older ledger. |
 
-Legacy repair settings in flags and configuration retain their behavior during the compatibility period and emit deprecation notices on stderr. Enabling both dedup flags applies legacy repair once.
+The compatibility period for the deprecated conversion and deduplication repair flags ended in v10. See [Replace deprecated repair flags](#replace-deprecated-repair-flags).
 
 ## Upgrading from v5 to v6
 

@@ -23,6 +23,7 @@ warc convert warc FILE/DIR ... [flags]
                                              WARC_COMMAND contains the subcommand name
                                              WARC_HOOK_TYPE contains the hook type (OpenInputFile, CloseInputFile, OpenOutputFile, CloseOutputFile)
                                              WARC_FILE_NAME contains the file name of the input file
+                                             WARC_WARNING_COUNT contains the validation warning count when positive
                                              WARC_ERROR_COUNT contains the number of errors found if the file was validated and the validation failed
       --close-output-file-hook string    command to run after closing each output file; the command receives these environment variables:
                                              WARC_COMMAND contains the subcommand name
@@ -39,7 +40,7 @@ warc convert warc FILE/DIR ... [flags]
   -C, --concurrent-writers int           maximum number of WARC files written concurrently.
                                          This may create at least this many output files even with a single input file. (default 16)
       --continue-on-error[=true|false]   continue processing remaining files and directories after errors
-      --default-date string              fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-21")
+      --default-date string              fallback date used when records are missing WARC-Date metadata (time is set to 12:00 UTC) (default "2026-12-29")
       --file-size string                 maximum size of each WARC output file (default "1GB")
       --flush[=true|false]               sync each WARC file to disk after every record
   -f, --force[=true|false]               scan for the next WARC or gzip signature after unexpected boundary bytes
@@ -76,7 +77,6 @@ warc convert warc FILE/DIR ... [flags]
   -w, --output-dir string                output directory for generated WARC files (must already exist) (default ".")
   -p, --prefix string                    filename prefix for generated WARC files
   -r, --recursive[=true|false]           walk input directories recursively
-  -R, --repair[=true|false]              deprecated: attempt record repair (see warc repair and dedup --add-missing-digests)
       --sequential-gzip[=true|false]     read gzip members as one decompressed WARC stream (uncompressed positions, incompatible with nonzero --offset). --limit and --nth can skip gzip trailer checks
       --source-file-list string          path to a file listing input paths, one per line
       --strict[=true|false]              fail on the first validation error

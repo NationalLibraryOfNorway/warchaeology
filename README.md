@@ -64,6 +64,22 @@ warc console warcs/
 position, starting at 1, after record filters are applied. They can be combined
 for both plain and gzip-compressed WARCs.
 
+#### Validation modes
+
+| | `--lenient` | Default | `--strict` |
+| --- | --- | --- | --- |
+| Primary purpose | Best-effort reading | Archival preservation | Specification conformance |
+| Core WARC header requirements | Reduced checks | Required | Required |
+| Record-specific metadata defects | Reduced checks | Warning | Error |
+| Embedded content defects | Warning when detected | Warning | Error |
+| Integrity verification | Reduced | Full where applicable | Full where applicable |
+| Digest mismatch | May go undetected | Error | Error |
+| Record framing | Reduced checks | Required | Required |
+| Stop at first validation failure | No | No | Yes |
+
+- Core headers are `WARC-Type`, `WARC-Record-ID`, `WARC-Date` and `Content-Length`.
+- Warnings alone return exit status `0`. Validation errors and incomplete scans return `1`.
+
 ### Convert and deduplicate
 
 ```sh
