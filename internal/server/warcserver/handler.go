@@ -121,22 +121,21 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog := slog.With("closest", closest, "url", uri)
+	logger := slog.With("closest", closest, "url", uri)
 
 	start := time.Now()
 	defer func() {
-		slog.Debug("Fetched resource", "duration", time.Since(start))
+		logger.Debug("Fetched resource", "duration", time.Since(start))
 	}()
 
 	ctx, cancelQuery := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancelQuery()
 
-	// query API
 	response := make(chan cdx.CdxResponse)
 	err = h.Index.Search(ctx, closestAPI, response)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		slog.Error("Failed to search closest", "error", err)
+		logger.Error("Failed to search closest", "error", err)
 		return
 	}
 
@@ -147,7 +146,7 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err != nil {
-			slog.Warn("Failed cdx response", "error", res.GetError())
+			logger.Warn("Failed cdx response", "error", res.GetError())
 			continue
 		}
 		if res.GetCdx() == nil {
@@ -159,13 +158,14 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 	if res == nil {
 		http.NotFound(w, r)
 		return
-
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	h.replayCapture(ctx, w, r, logger, res.GetCdx(), closestAPI)
+}
 
-	capture := res.GetCdx()
+func (h Handler) replayCapture(ctx context.Context, w http.ResponseWriter, r *http.Request, logger *slog.Logger, capture *cdx.Capture, closestAPI *api.SearchRequest) {
 	warcRecord, err := h.Loader.RecordByStorageRef(loader.WithCapture(ctx, capture), capture.GetRef())
 	if err != nil {
 		status := http.StatusInternalServerError
@@ -175,12 +175,12 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		}
 		http.Error(w, err.Error(), status)
-		slog.Error("Failed to load record", "error", err)
+		logger.Error("Failed to load record", "error", err)
 		return
 	}
 	defer func() {
 		if err := warcRecord.Close(); err != nil {
-			slog.Warn("Failed to close replay source", "error", err)
+			logger.Warn("Failed to close replay source", "error", err)
 		}
 	}()
 
@@ -188,7 +188,7 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		err := fmt.Errorf("record not renderable: %s", warcRecord)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		slog.Error("Failed to load resource", "error", err)
+		logger.Error("Failed to load resource", "error", err)
 		return
 	}
 
@@ -198,79 +198,84 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s := block.HttpStatusCode()
-
-	if !isRedirect(s) {
+	if !isRedirect(block.HttpStatusCode()) {
 		raw, err := block.RawBytes()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
-			slog.Error("Failed to load resource", "error", err)
+			logger.Error("Failed to load resource", "error", err)
 			return
 		}
 		err = handlers.RenderHTTP(w, raw)
 		if err != nil {
-			slog.Warn("Failed to load resource", "error", err)
+			logger.Warn("Failed to load resource", "error", err)
 		}
 		return
 	}
-	// handle redirect
-	location := headers.Get("Location")
+
+	request, err := redirectRequest(closestAPI, headers.Get("Location"), warcRecord)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		logger.Error("Failed to load resource", "error", err)
+		return
+	}
+	h.replayRedirect(ctx, w, r, logger, request)
+}
+
+func redirectRequest(base *api.SearchRequest, location string, record gowarc.WarcRecord) (*api.SearchRequest, error) {
 	if location == "" {
-		err := errors.New("empty redirect location")
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		slog.Error("Failed to load resource", "error", err)
-		return
+		return nil, errors.New("empty redirect location")
 	}
-
 	destination := location
-	locUrl, err := url.Parse(location)
+	target, err := url.Parse(location)
 	if errors.Is(err, url.ErrMissingSchemeNonRelativeURL) {
-		locUrl, err = closestAPI.Url().Parse(location)
+		target, err = base.Url().Parse(location)
 		if err != nil {
-			err = fmt.Errorf("failed to parse relative location header as URL: %s: %s: %w", warcRecord, location, err)
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			slog.Error("Failed to load resource", "error", err)
-			return
+			return nil, fmt.Errorf("failed to parse relative location header as URL: %s: %s: %w", record, location, err)
 		}
-		destination = locUrl.String()
+		destination = target.String()
+	} else if err != nil {
+		return nil, fmt.Errorf("failed to parse location header as URL: %s: %s: %w", record, location, err)
 	}
-	if err != nil {
-		err = fmt.Errorf("failed to parse location header as URL: %s: %s: %w", warcRecord, location, err)
+	return api.ClosestRequest(base.Closest(), destination, target), nil
+}
+
+func (h Handler) replayRedirect(ctx context.Context, w http.ResponseWriter, r *http.Request, logger *slog.Logger, request *api.SearchRequest) {
+	response := make(chan cdx.CdxResponse)
+	if err := h.Index.Search(ctx, request, response); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		slog.Error("Failed to load resource", "error", err)
+		logger.Error("Failed to find closest redirect", "error", err)
 		return
 	}
 
-	response = make(chan cdx.CdxResponse)
-	err = h.Index.Search(ctx, api.ClosestRequest(closest, destination, locUrl), response)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		slog.Error("Failed to find closest redirect", "error", err)
-		return
-	}
-
-	// fields needed to rewrite the location header
-	var sts string
-	var loc string
-
+	var stamp, location string
 	for res := range response {
 		if res.GetError() != nil {
-			slog.Warn("Failed cdx response", "error", res.GetError())
+			logger.Warn("Failed cdx response", "error", res.GetError())
 			continue
 		}
 		capture := res.GetCdx()
-		sts = timestamp.Format14(capture.GetSts().AsTime())
-		loc = capture.GetUri()
+		stamp = timestamp.Format14(capture.GetSts().AsTime())
+		location = capture.GetUri()
 		break
 	}
-	if loc == "" {
+	if location == "" {
 		http.NotFound(w, r)
 		return
 	}
-	before, after, ok := strings.Cut(loc, "?")
+	redirect, err := replayLocation(r, stamp, location)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		logger.Error("Failed to load resource", "error", err)
+		return
+	}
+	handlers.RenderRedirect(w, redirect)
+}
+
+func replayLocation(r *http.Request, stamp, location string) (string, error) {
+	before, after, ok := strings.Cut(location, "?")
 	params := httprouter.ParamsFromContext(r.Context())
 	prefix := strings.TrimSuffix(r.URL.Path, params.ByName("timestamp")+params.ByName("url"))
-	path := prefix + sts + "id_/" + before
+	path := prefix + stamp + "id_/" + before
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -278,16 +283,13 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 	host := r.Host
 	u, err := url.Parse(scheme + "://" + host)
 	if err != nil {
-		err := fmt.Errorf("failed to construct redirect location: %s: %w", loc, err)
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		slog.Error("Failed to load resource", "error", err)
-		return
+		return "", fmt.Errorf("failed to construct redirect location: %s: %w", location, err)
 	}
 	u.SetPathname(path)
 	if ok {
 		u.SetSearch(after)
 	}
-	handlers.RenderRedirect(w, u.String())
+	return u.String(), nil
 }
 
 func isRedirect(code int) bool {
