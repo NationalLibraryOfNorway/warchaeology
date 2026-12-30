@@ -98,9 +98,22 @@ func (f ConvertNedlibFlags) ToOptions() (_ *ConvertNedlibOptions, err error) {
 		return nil, fmt.Errorf("failed to read from source file: %w", err)
 	}
 
+	openInputFileHook, err := f.InputHookFlags.ToOpenInputFileHook()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create open input file hook: %w", err)
+	}
+
+	closeInputFileHook, err := f.InputHookFlags.ToCloseInputFileHook()
+	if err != nil {
+		return nil, fmt.Errorf("failed to create close input file hook: %w", err)
+	}
+
 	o := &ConvertNedlibOptions{
-		Paths:           fileList,
-		ContinueOnError: f.ErrorFlags.ContinueOnError(),
+		Concurrency:        f.ConcurrencyFlags.Concurrency(),
+		OpenInputFileHook:  openInputFileHook,
+		CloseInputFileHook: closeInputFileHook,
+		Paths:              fileList,
+		ContinueOnError:    f.ErrorFlags.ContinueOnError(),
 	}
 	defer func() {
 		if err != nil {
