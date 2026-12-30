@@ -576,71 +576,41 @@ func (o *DedupOptions) handleRecord(writer warcwriterconfig.Writer, record gowar
 	defer func() { resultErr = errors.Join(resultErr, record.Close()) }()
 
 	warcRecord := record.WarcRecord
-	unparsed := warc.RawFallback(record.Validation)
-	if !unparsed && warc.UnparsedHTTP(warcRecord) {
-		warc.ReportRecovery(record, result, warc.ErrorFrom(record, &gowarc.RawBlockFallbackError{Err: errors.New("unparsed HTTP block retained")}))
-		unparsed = true
-	}
-	if !unparsed && len(record.Validation) == 0 && o.addMissingDigests {
-		switch err := addMissingDigests(warcRecord); err {
-		case nil:
-		case errMalformedPayload:
-			warc.ReportRecovery(record, result, warc.ErrorFrom(record, &gowarc.RawBlockFallbackError{Err: err}))
-			unparsed = true
-		default:
-			return err
-		}
-	}
-	if unparsed || len(record.Validation) > 0 {
-		warc.ReportValidation(record, func(issue error) { o.policy.Report(record, result, issue) })
-		return writeRecord(writer, warcRecord)
-	}
-	if !slices.Contains(o.RecordTypes, warcRecord.Type()) || !warcRecord.WarcHeader().Has(gowarc.WarcTargetURI) {
-		return writeRecord(writer, warcRecord)
-	}
-	digest, err := getDigest(warcRecord)
-	if diskspace.Exhausted(err) || errors.Is(err, warcdigest.ErrRead) {
+	valid, err := o.prepareRecord(record, result)
+	if err != nil {
 		return err
 	}
+	if !valid {
+		return writeRecord(writer, warcRecord)
+	}
+	digest, err := o.dedupDigest(record, result)
 	if err != nil {
-		result.AddError(warc.ErrorFrom(record, err))
+		return err
 	}
 	if digest == "" {
 		return writeRecord(writer, warcRecord)
 	}
 	profile := getRevisitProfile(warcRecord)
-
-	// Write response if no profile is found (can't make a revisit record without a profile)
 	if profile == "" {
 		return writeRecord(writer, warcRecord)
 	}
 
-	revisitRef, err := warcRecord.CreateRevisitRef(profile)
+	candidate, err := warcRecord.CreateRevisitRef(profile)
 	if diskspace.Exhausted(err) {
 		return err
 	}
 	if err != nil {
 		result.AddError(warc.ErrorFrom(record, fmt.Errorf("error creating revisit ref: %w", err)))
-	}
-
-	if err != nil {
 		return writeRecord(writer, warcRecord)
 	}
-	revisitReference, err := o.DigestIndex.ClaimDonor(digest, revisitRef)
+	donor, err := o.DigestIndex.ClaimDonor(digest, candidate)
 	if err != nil {
 		return err
 	}
-	// Overlapping input files can contain copies of the same record.
-	if revisitReference == nil || (revisitRef.TargetRecordId != "" && revisitReference.TargetRecordId == revisitRef.TargetRecordId) {
+	if !o.canRevisit(warcRecord, candidate, donor) {
 		return writeRecord(writer, warcRecord)
 	}
-	if block, ok := warcRecord.Block().(gowarc.HttpBlock); ok && block.HasTrailers() {
-		return writeRecord(writer, warcRecord)
-	}
-	if int64(revisitRefSize(revisitReference)) >= warc.StoredBodyLength(warcRecord)-int64(o.MinimumSizeGain) {
-		return writeRecord(writer, warcRecord)
-	}
-	revisit, err := warcRecord.ToRevisitRecord(revisitReference)
+	revisit, err := warcRecord.ToRevisitRecord(donor)
 	if diskspace.Exhausted(err) {
 		return err
 	}
@@ -654,6 +624,56 @@ func (o *DedupOptions) handleRecord(writer warcwriterconfig.Writer, record gowar
 		result.IncrDuplicates()
 	}
 	return err
+}
+
+func (o *DedupOptions) prepareRecord(record gowarc.Record, result stat.Result) (bool, error) {
+	warcRecord := record.WarcRecord
+	unparsed := warc.RawFallback(record.Validation)
+	if !unparsed && warc.UnparsedHTTP(warcRecord) {
+		warc.ReportRecovery(record, result, warc.ErrorFrom(record, &gowarc.RawBlockFallbackError{Err: errors.New("unparsed HTTP block retained")}))
+		unparsed = true
+	}
+	if !unparsed && len(record.Validation) == 0 && o.addMissingDigests {
+		switch err := addMissingDigests(warcRecord); err {
+		case nil:
+		case errMalformedPayload:
+			warc.ReportRecovery(record, result, warc.ErrorFrom(record, &gowarc.RawBlockFallbackError{Err: err}))
+			unparsed = true
+		default:
+			return false, err
+		}
+	}
+	if unparsed || len(record.Validation) > 0 {
+		warc.ReportValidation(record, func(issue error) { o.policy.Report(record, result, issue) })
+		return false, nil
+	}
+	return true, nil
+}
+
+func (o *DedupOptions) dedupDigest(record gowarc.Record, result stat.Result) (string, error) {
+	warcRecord := record.WarcRecord
+	if !slices.Contains(o.RecordTypes, warcRecord.Type()) || !warcRecord.WarcHeader().Has(gowarc.WarcTargetURI) {
+		return "", nil
+	}
+	digest, err := getDigest(warcRecord)
+	if diskspace.Exhausted(err) || errors.Is(err, warcdigest.ErrRead) {
+		return "", err
+	}
+	if err != nil {
+		result.AddError(warc.ErrorFrom(record, err))
+	}
+	return digest, nil
+}
+
+func (o *DedupOptions) canRevisit(warcRecord gowarc.WarcRecord, candidate, donor *gowarc.RevisitRef) bool {
+	// Overlapping input files can contain copies of the same record.
+	if donor == nil || (candidate.TargetRecordId != "" && donor.TargetRecordId == candidate.TargetRecordId) {
+		return false
+	}
+	if block, ok := warcRecord.Block().(gowarc.HttpBlock); ok && block.HasTrailers() {
+		return false
+	}
+	return int64(revisitRefSize(donor)) < warc.StoredBodyLength(warcRecord)-int64(o.MinimumSizeGain)
 }
 
 func writeRecord(writer warcwriterconfig.Writer, warcRecord gowarc.WarcRecord) error {
