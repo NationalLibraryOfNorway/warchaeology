@@ -45,7 +45,12 @@ type Synchronizer struct {
 	pending                 map[string]bool
 }
 
-func (s *Synchronizer) Status() Status { s.mu.Lock(); defer s.mu.Unlock(); return s.status }
+func (s *Synchronizer) Status() Status {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status
+}
+
 func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
@@ -90,19 +95,8 @@ func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 	}
 	defer func() { err = errors.Join(err, os.Remove(spool.Name())) }()
 	defer func() { err = errors.Join(err, spool.Close()) }()
-	var packages []cdxstore.PackageInfo
-	members := map[string]string{}
-	if err = s.DB.ListPackages(ctx, func(p cdxstore.PackageInfo) error {
-		if p.Fingerprint != "" {
-			p.Manifest = nil
-			p.Children = nil
-			packages = append(packages, p)
-			for _, source := range p.Sources {
-				members[source] = p.Locator
-			}
-		}
-		return nil
-	}); err != nil {
+	packages, members, err := s.packageSources(ctx)
+	if err != nil {
 		return err
 	}
 	dir, err := os.MkdirTemp("", "warc-text-stage-*")
@@ -115,23 +109,61 @@ func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, stage.Close()) }()
-	enc := jsontext.NewEncoder(spool)
-	err = s.DB.Scan(ctx, "", "", func(c *cdx.Capture) error {
-		if plainText(c.GetMct()) && c.GetRef() != "" {
-			source := c.GetSource()
-			pkg := members[source]
-			if pkg != "" {
-				source = pkg
+	if err = s.stageCandidates(ctx, members, spool, stage); err != nil {
+		return err
+	}
+	run := s.retryRun
+	if s.pending == nil {
+		run = uuid.NewV7().String()
+	}
+	if err = s.indexCandidates(ctx, revision, run, packages, stage, spool); err != nil {
+		return err
+	}
+	if err = s.removeOldDocuments(ctx, run); err != nil {
+		return err
+	}
+	if err := s.Index.index.SetInternal([]byte("revision"), []byte(revision)); err != nil {
+		return err
+	}
+	s.pending = nil
+	return nil
+}
+
+func (s *Synchronizer) packageSources(ctx context.Context) ([]cdxstore.PackageInfo, map[string]string, error) {
+	var packages []cdxstore.PackageInfo
+	members := map[string]string{}
+	err := s.DB.ListPackages(ctx, func(p cdxstore.PackageInfo) error {
+		if p.Fingerprint != "" {
+			p.Manifest = nil
+			p.Children = nil
+			packages = append(packages, p)
+			for _, source := range p.Sources {
+				members[source] = p.Locator
 			}
-			if s.pending != nil && !s.pending[source] && !s.pending[c.GetRef()] {
-				return nil
-			}
-			if pkg != "" {
-				return stage.WriteCapture(ctx, c)
-			}
-			return json.MarshalEncode(enc, c)
 		}
 		return nil
+	})
+	return packages, members, err
+}
+
+func (s *Synchronizer) stageCandidates(ctx context.Context, members map[string]string, spool *os.File, stage *cdxstore.CaptureStage) error {
+	enc := jsontext.NewEncoder(spool)
+	err := s.DB.Scan(ctx, "", "", func(c *cdx.Capture) error {
+		if !plainText(c.GetMct()) || c.GetRef() == "" {
+			return nil
+		}
+		source := c.GetSource()
+		pkg := members[source]
+		if pkg != "" {
+			source = pkg
+		}
+		if s.pending != nil && !s.pending[source] && !s.pending[c.GetRef()] {
+			return nil
+		}
+		if pkg != "" {
+			return stage.WriteCapture(ctx, c)
+		}
+		return json.MarshalEncode(enc, c)
 	})
 	if err != nil {
 		return err
@@ -139,46 +171,14 @@ func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 	if _, err = spool.Seek(0, 0); err != nil {
 		return err
 	}
-	if err = stage.Flush(ctx); err != nil {
-		return err
-	}
-	run := s.retryRun
-	if s.pending == nil {
-		run = uuid.NewV7().String()
-	}
+	return stage.Flush(ctx)
+}
+
+func (s *Synchronizer) indexCandidates(ctx context.Context, revision, run string, packages []cdxstore.PackageInfo, stage *cdxstore.CaptureStage, spool io.Reader) error {
 	failed := map[string]bool{}
 	dec := jsontext.NewDecoder(spool)
-	batch := make([]Document, 0, 64)
-	flush := func() error {
-		if len(batch) == 0 {
-			return nil
-		}
-		if e := s.Index.Publish(ctx, batch, nil); e != nil {
-			return e
-		}
-		s.mu.Lock()
-		s.status.Indexed += len(batch)
-		s.mu.Unlock()
-		clear(batch)
-		batch = batch[:0]
-		return nil
-	}
-	var bytes int
-	emit := func(doc Document) error {
-		if len(batch) > 0 && bytes+len(doc.Text) > 16<<20 {
-			if err := flush(); err != nil {
-				return err
-			}
-			bytes = 0
-		}
-		batch = append(batch, doc)
-		bytes += len(doc.Text)
-		if len(batch) == 64 {
-			bytes = 0
-			return flush()
-		}
-		return nil
-	}
+	batch := documentBatch{syncer: s, docs: make([]Document, 0, 64)}
+	emit := func(doc Document) error { return batch.add(ctx, doc) }
 	var firstArchiveError error
 	archiveErrors := 0
 	reportArchiveError := func(location string, cause error) error {
@@ -230,13 +230,13 @@ func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 		if failed[p.Locator] {
 			continue
 		}
-		if err = inlineDocuments(meta, run, emit); err != nil {
+		if err := inlineDocuments(meta, run, emit); err != nil {
 			return err
 		}
 	}
 	for {
 		var c cdx.Capture
-		err = json.UnmarshalDecode(dec, &c)
+		err := json.UnmarshalDecode(dec, &c)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -248,20 +248,49 @@ func (s *Synchronizer) Sync(ctx context.Context, force bool) (err error) {
 		}
 	}
 
-	if err = flush(); err != nil {
+	if err := batch.flush(ctx); err != nil {
 		return err
 	}
 	if firstArchiveError != nil {
 		s.retryRevision, s.retryRun, s.pending = revision, run, failed
 		return fmt.Errorf("could not index all archive text (%d archive errors): %w", archiveErrors, firstArchiveError)
 	}
-	if err = s.removeOldDocuments(ctx, run); err != nil {
+	return nil
+}
+
+type documentBatch struct {
+	syncer    *Synchronizer
+	docs      []Document
+	textBytes int
+}
+
+func (b *documentBatch) add(ctx context.Context, doc Document) error {
+	if len(b.docs) > 0 && b.textBytes+len(doc.Text) > 16<<20 {
+		if err := b.flush(ctx); err != nil {
+			return err
+		}
+	}
+	b.docs = append(b.docs, doc)
+	b.textBytes += len(doc.Text)
+	if len(b.docs) == cap(b.docs) {
+		return b.flush(ctx)
+	}
+	return nil
+}
+
+func (b *documentBatch) flush(ctx context.Context) error {
+	if len(b.docs) == 0 {
+		return nil
+	}
+	if err := b.syncer.Index.Publish(ctx, b.docs, nil); err != nil {
 		return err
 	}
-	if err := s.Index.index.SetInternal([]byte("revision"), []byte(revision)); err != nil {
-		return err
-	}
-	s.pending = nil
+	b.syncer.mu.Lock()
+	b.syncer.status.Indexed += len(b.docs)
+	b.syncer.mu.Unlock()
+	clear(b.docs)
+	b.docs = b.docs[:0]
+	b.textBytes = 0
 	return nil
 }
 
