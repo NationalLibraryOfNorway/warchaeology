@@ -139,30 +139,33 @@ func (h Handler) resource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var res cdx.CdxResponse
-	for res = range response {
+	var firstErr error
+	for res := range response {
 		err := res.GetError()
 		if errors.Is(err, context.Canceled) {
 			return
 		}
 		if err != nil {
-			logger.Warn("Failed cdx response", "error", res.GetError())
+			logger.Warn("Failed cdx response", "error", err)
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
-		if res.GetCdx() == nil {
-			http.NotFound(w, r)
-			return
+		capture := res.GetCdx()
+		if capture == nil {
+			break
 		}
-		break
-	}
-	if res == nil {
-		http.NotFound(w, r)
+		replayCtx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+		defer cancel()
+		h.replayCapture(replayCtx, w, r, logger, capture, closestAPI)
 		return
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	h.replayCapture(ctx, w, r, logger, res.GetCdx(), closestAPI)
+	if firstErr != nil {
+		http.Error(w, firstErr.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.NotFound(w, r)
 }
 
 func (h Handler) replayCapture(ctx context.Context, w http.ResponseWriter, r *http.Request, logger *slog.Logger, capture *cdx.Capture, closestAPI *api.SearchRequest) {
