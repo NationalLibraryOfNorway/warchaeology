@@ -588,57 +588,20 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 		wrote := false
 		ctx := r.Context()
 		pages, e := q.Run(ctx, src, func(c *Capture) error {
-			m, e := CDXJProperties(c)
-			if e != nil {
-				return e
-			}
-			if o.ResolveFilenames != nil {
-				before := m.Filenames()
-				after := before
-				if err := o.ResolveFilenames(ctx, c, &after); err != nil {
-					return err
-				}
-				// Preserve absent, placeholder and extension values unless the backend rewrites them.
-				if before.Capture != after.Capture {
-					m["filename"] = after.Capture
-				}
-				if before.Original != after.Original {
-					m["orig.filename"] = after.Original
-				}
-			}
-			if IsLegacy(q.Output) {
-				b, err := LegacyLine(c, m, q.Output)
-				if err != nil {
-					return err
-				}
-				wrote = true
-				_, err = w.Write(append(b, '\n'))
+			fields, err := CDXJProperties(c)
+			if err != nil {
 				return err
 			}
-			ts := timestamp.Format14(c.GetSts().AsTime())
-			if q.Output == outputJSON {
-				m["urlkey"] = c.GetSsu()
-				m["timestamp"] = ts
+			if err := o.resolveFilenames(ctx, c, fields); err != nil {
+				return err
 			}
-			if len(q.Fields) > 0 {
-				selected := CDXJFields{}
-				for _, f := range q.Fields {
-					if v, ok := m[f]; ok {
-						selected[f] = v
-					}
-				}
-				m = selected
-			}
-			b, e := json.Marshal(m, json.Deterministic(true))
-			if e != nil {
-				return e
-			}
-			if q.Output != outputJSON {
-				b = append([]byte(c.GetSsu()+" "+ts+" "), b...)
+			line, err := q.captureLine(c, fields)
+			if err != nil {
+				return err
 			}
 			wrote = true
-			_, e = w.Write(append(b, '\n'))
-			return e
+			_, err = w.Write(append(line, '\n'))
+			return err
 		})
 		if o.Console {
 			status := consoleStatus{QueryState: *q.State, OverflowSkipped: q.scanInline != nil}
@@ -659,6 +622,53 @@ func (o HTTPQueryOptions) Handler(src QuerySource) http.HandlerFunc {
 			_ = json.MarshalEncode(jsontext.NewEncoder(w), map[string]int{"pages": pages, paramPageSize: q.PageSize})
 		}
 	}
+}
+
+func (o HTTPQueryOptions) resolveFilenames(ctx context.Context, c *Capture, m CDXJFields) error {
+	if o.ResolveFilenames == nil {
+		return nil
+	}
+	before := m.Filenames()
+	after := before
+	if err := o.ResolveFilenames(ctx, c, &after); err != nil {
+		return err
+	}
+	// Preserve absent, placeholder and extension values unless the backend rewrites them.
+	if before.Capture != after.Capture {
+		m["filename"] = after.Capture
+	}
+	if before.Original != after.Original {
+		m["orig.filename"] = after.Original
+	}
+	return nil
+}
+
+func (q Query) captureLine(c *Capture, m CDXJFields) ([]byte, error) {
+	if IsLegacy(q.Output) {
+		return LegacyLine(c, m, q.Output)
+	}
+	ts := timestamp.Format14(c.GetSts().AsTime())
+	if q.Output == outputJSON {
+		m["urlkey"] = c.GetSsu()
+		m["timestamp"] = ts
+	}
+	if len(q.Fields) > 0 {
+		selected := CDXJFields{}
+		for _, f := range q.Fields {
+			if v, ok := m[f]; ok {
+				selected[f] = v
+			}
+		}
+		m = selected
+	}
+	b, err := json.Marshal(m, json.Deterministic(true))
+	if err != nil {
+		return nil, err
+	}
+	if q.Output != outputJSON {
+		b = append([]byte(c.GetSsu()+" "+ts+" "), b...)
+	}
+	return b, nil
 }
 
 func fieldAlias(field string) string {
