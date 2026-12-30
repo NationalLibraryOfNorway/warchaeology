@@ -393,94 +393,13 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		}
 	}()
 
-	report := longKeyReport{source: source, position: "offset", policy: o.LongURLKeys}
-	defer report.summary()
-	var pending *cdx.Capture
-	pendingAccept := false
-	pendingMethod, pendingQuery := "", ""
-	var accepted int
-	done := func() bool {
-		return (o.Nth > 0 && accepted >= o.Nth) || (o.Nth <= 0 && o.Limit > 0 && accepted >= o.Limit)
+	output := captureOutput{
+		options: o,
+		report:  longKeyReport{source: source, position: "offset", policy: o.LongURLKeys},
 	}
-	emit := func(c *cdx.Capture, accept bool) error {
-		if c == nil {
-			return nil
-		}
-		selected := false
-		if accept && !done() {
-			accepted++
-			selected = o.Nth <= 0 || accepted == o.Nth
-		}
-		keepDonor := o.pywb && canPairWithRequest(c)
-		if !selected && !keepDonor {
-			return nil
-		}
-		if o.pywb {
-			// An extension object marks rows selected for export in the scratch catalogue.
-			if !selected {
-				c.ExtraJson = nil
-			} else if len(c.ExtraJson) == 0 {
-				c.ExtraJson = []byte("{}")
-			}
-		}
-		if skip, err := report.check(c.GetSsu(), c.GetOffset()); skip || err != nil {
-			return err
-		}
-		if err := o.Sink.WriteCapture(ctx, c); err != nil {
-			return fmt.Errorf("offset %d: %w", c.GetOffset(), err)
-		}
-		return nil
-	}
-	var gap bool
-	warn := warc.LogRecovery(path)
-	records := warc.Records(ctx, reader, func(finding error) {
-		if _, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
-			gap = true
-		}
-		warn(finding)
-	})
-	for rec, e := range records {
-		if e != nil {
-			return result, warc.ErrorFrom(rec, e)
-		}
-		if o.WarnValidation && len(rec.Validation) > 0 {
-			warc.ReportValidation(rec, func(finding error) {
-				slog.Warn("Indexing record with validation findings", "path", path, "offset", rec.Offset, "error", finding)
-			})
-		}
-		result.IncrRecords()
-		c, accept, method, query, e := o.captureRecord(positional, rec, source, filename)
-		if e != nil {
-			return result, warc.ErrorFrom(rec, e)
-		}
-		paired := c != nil && o.PostAppend && !gap && pair(pending, c, pendingMethod, pendingQuery, method, query)
-		gap = false
-
-		if e = emit(pending, pendingAccept); e != nil {
-			return result, e
-		}
-		pending = nil
-		if !o.pywb && done() {
-			break
-		}
-		if c == nil {
-			continue
-		}
-		pending = c
-		pendingAccept = accept
-		pendingMethod, pendingQuery = method, query
-		if paired || !o.PostAppend || (c.GetSrt() != "request" && !canPairWithRequest(c)) {
-			if e = emit(pending, pendingAccept); e != nil {
-				return result, e
-			}
-			pending = nil
-		}
-		if !o.pywb && done() {
-			break
-		}
-	}
-	if e := emit(pending, pendingAccept); e != nil {
-		return result, e
+	defer output.report.summary()
+	if err := output.indexRecords(ctx, reader, positional, path, source, filename, result); err != nil {
+		return result, err
 	}
 	version := filewalker.VersionOf(info)
 	if stage != nil {
@@ -496,6 +415,107 @@ func (o *IndexOptions) handleFile(ctx context.Context, fs afero.Fs, path string,
 		stage.version, stage.container = version, container
 	}
 	return result, nil
+}
+
+type captureOutput struct {
+	options  *IndexOptions
+	report   longKeyReport
+	accepted int
+}
+
+func (out *captureOutput) done() bool {
+	o := out.options
+	if o.Nth > 0 {
+		return out.accepted >= o.Nth
+	}
+	return o.Limit > 0 && out.accepted >= o.Limit
+}
+
+func (out *captureOutput) emit(ctx context.Context, c *cdx.Capture, accept bool) error {
+	o := out.options
+	if c == nil {
+		return nil
+	}
+	selected := false
+	if accept && !out.done() {
+		out.accepted++
+		selected = o.Nth <= 0 || out.accepted == o.Nth
+	}
+	keepDonor := o.pywb && canPairWithRequest(c)
+	if !selected && !keepDonor {
+		return nil
+	}
+	if o.pywb {
+		// An extension object marks rows selected for export in the scratch catalogue.
+		if !selected {
+			c.ExtraJson = nil
+		} else if len(c.ExtraJson) == 0 {
+			c.ExtraJson = []byte("{}")
+		}
+	}
+	if skip, err := out.report.check(c.GetSsu(), c.GetOffset()); skip || err != nil {
+		return err
+	}
+	if err := o.Sink.WriteCapture(ctx, c); err != nil {
+		return fmt.Errorf("offset %d: %w", c.GetOffset(), err)
+	}
+	return nil
+}
+
+func (out *captureOutput) indexRecords(ctx context.Context, reader *gowarc.Reader, positional io.ReaderAt, path, source, filename string, result stat.Result) error {
+	o := out.options
+	var pending *cdx.Capture
+	pendingAccept := false
+	pendingMethod, pendingQuery := "", ""
+	var gap bool
+	warn := warc.LogRecovery(path)
+	records := warc.Records(ctx, reader, func(finding error) {
+		if _, ok := errors.AsType[*gowarc.SkippedBytesError](finding); ok {
+			gap = true
+		}
+		warn(finding)
+	})
+	for rec, e := range records {
+		if e != nil {
+			return warc.ErrorFrom(rec, e)
+		}
+		if o.WarnValidation && len(rec.Validation) > 0 {
+			warc.ReportValidation(rec, func(finding error) {
+				slog.Warn("Indexing record with validation findings", "path", path, "offset", rec.Offset, "error", finding)
+			})
+		}
+		result.IncrRecords()
+		c, accept, method, query, e := o.captureRecord(positional, rec, source, filename)
+		if e != nil {
+			return warc.ErrorFrom(rec, e)
+		}
+		paired := c != nil && o.PostAppend && !gap && pair(pending, c, pendingMethod, pendingQuery, method, query)
+		gap = false
+
+		if e = out.emit(ctx, pending, pendingAccept); e != nil {
+			return e
+		}
+		pending = nil
+		if !o.pywb && out.done() {
+			break
+		}
+		if c == nil {
+			continue
+		}
+		pending = c
+		pendingAccept = accept
+		pendingMethod, pendingQuery = method, query
+		if paired || !o.PostAppend || (c.GetSrt() != "request" && !canPairWithRequest(c)) {
+			if e = out.emit(ctx, pending, pendingAccept); e != nil {
+				return e
+			}
+			pending = nil
+		}
+		if !o.pywb && out.done() {
+			break
+		}
+	}
+	return out.emit(ctx, pending, pendingAccept)
 }
 
 func captureFilename(fs afero.Fs, name, root string) (string, error) {
