@@ -40,8 +40,25 @@ type RunOptions struct {
 	Concurrency int
 	MinimumFree bytesize.Size
 	Continue    bool
-	Repair      bool
+	Publication PublicationPolicy
 	outputErr   error
+}
+
+// PublicationPolicy governs completed files. Processing and I/O failures always block publication.
+type PublicationPolicy int
+
+const (
+	RequireValidRecords PublicationPolicy = iota
+	PublishWithRecordErrors
+)
+
+func (o RunOptions) publishable(r stat.Result) bool {
+	if o.Publication == PublishWithRecordErrors || r.ErrorCount() == 0 {
+		return true
+	}
+	// --force may publish despite skipped gaps, but still exits nonzero.
+	res, ok := r.(*Result)
+	return ok && res.ErrorCount() == res.gaps
 }
 
 func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler) error {
@@ -90,7 +107,7 @@ func (o RunOptions) Run(ctx context.Context, paths []string, handle FileHandler)
 			if err != nil || !o.publishable(result) {
 				publicationBlocked = true
 				failedFiles++
-			} else if o.Repair && result.ErrorCount() > 0 {
+			} else if o.Publication == PublishWithRecordErrors && result.ErrorCount() > 0 {
 				// A preserved record can be written despite a failed repair.
 				failedFiles++
 			}

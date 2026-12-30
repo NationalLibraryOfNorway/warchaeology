@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/repair"
 	cmdversion "github.com/nationallibraryofnorway/warchaeology/v10/internal/version"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -84,7 +85,7 @@ func loadConfig(flags *pflag.FlagSet) error {
 	if err := loadConfigFile(); err != nil {
 		return err
 	}
-	if err := flag.CheckNullSelection(flags); err != nil {
+	if err := repair.CheckNullSelection(flags); err != nil {
 		return err
 	}
 	return viper.BindPFlags(flags)

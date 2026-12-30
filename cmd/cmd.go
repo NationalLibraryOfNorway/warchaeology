@@ -8,13 +8,13 @@ import (
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/cat"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/console"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/convert"
-	convertwarc "github.com/nationallibraryofnorway/warchaeology/v10/cmd/convert/warc"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/dedup"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/index"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/ls"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/recover"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/redupe"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/repair"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/serve"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/validate"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/version"
@@ -44,7 +44,7 @@ Redupe builds independently replayable periods. Preview with redupe --audit and 
 		ls.NewCmdList(),
 		recover.NewCmdRecover(),
 		redupe.NewCmdRedupe(),
-		convertwarc.NewCmdRepair(),
+		repair.NewCmdRepair(),
 		serve.NewCmdServe(),
 		validate.NewCmdValidate(),
 		version.NewCmdVersion(),

@@ -67,15 +67,6 @@ func hasRecovery(r stat.Result) bool {
 	return ok && (res.Tail != "" || res.gaps > 0)
 }
 
-func (o RunOptions) publishable(r stat.Result) bool {
-	if o.Repair || r.ErrorCount() == 0 {
-		return true
-	}
-	// --force may publish despite skipped gaps, but still exits nonzero.
-	res, ok := r.(*Result)
-	return ok && res.ErrorCount() == res.gaps
-}
-
 func (r *Recovery) Records(ctx context.Context, input iter.Seq2[gowarc.Record, error], path string, result *Result) iter.Seq2[gowarc.Record, error] {
 	warn := warc.LogRecovery(path)
 	report := func(rec gowarc.Record, finding error) {

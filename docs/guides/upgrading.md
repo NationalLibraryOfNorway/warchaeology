@@ -46,6 +46,11 @@ Change the module requirement and imports from
 `github.com/nationallibraryofnorway/warchaeology/v10` and run `go mod tidy`.
 Code passing gowarc values to warchaeology must also use `gowarc/v7`.
 
+If you register individual CLI commands in Go, replace
+`cmd/convert/warc.NewCmdRepair()` with `cmd/repair.NewCmdRepair()`.
+Use `NewCmdConvertWarc()` for conversion. The `Repair` field on
+`ConvertWarcOptions` has been removed.
+
 ## Upgrading from v8 to v9.0.0
 
 ### Update the Go module path

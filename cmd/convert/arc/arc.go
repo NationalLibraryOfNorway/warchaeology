@@ -11,7 +11,7 @@ import (
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
 	"github.com/nationallibraryofnorway/warchaeology/v10/arcreader"
-	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/convert/internal/conversion"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/conversion"
 	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/bytesize"
 	"github.com/nationallibraryofnorway/warchaeology/v10/internal/filewalker"

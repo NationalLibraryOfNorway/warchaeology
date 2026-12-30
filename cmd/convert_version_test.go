@@ -132,3 +132,55 @@ func TestConvertWarcPreserveDrop(t *testing.T) {
 	}
 	checkConvertedVersions(t, filepath.Join(out, "capture.warc.gz"), "1.0,1.1")
 }
+
+func TestConversionAndRepairCheckpointsAreDistinct(t *testing.T) {
+	for _, first := range []string{"convert warc", "repair"} {
+		t.Run(first, func(t *testing.T) {
+			common := []string{"--keep-index", "--one-to-one", "--min-disk-free=0", "--index-dir", t.TempDir(), "--output-dir", t.TempDir(), "../testdata/warc/single-record.warc"}
+			run := func(command string) error {
+				return executeCaptureCommand(t, append(strings.Fields(command), common...)...)
+			}
+			if err := run(first); err != nil {
+				t.Fatal(err)
+			}
+			other := "repair"
+			if first == "repair" {
+				other = "convert warc"
+			}
+			if err := run(other); err == nil || !strings.Contains(err.Error(), "incompatible read settings") {
+				t.Fatalf("switch to %s: %v", other, err)
+			}
+			if err := run(first); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestConversionAndRepairPublication(t *testing.T) {
+	missingDate := syntheticFile(t, strings.Replace(string(resourceBytes(1)), "WARC-Date:", "X-Date:", 1))
+	for _, input := range []string{"../testdata/warc/convert.warc", missingDate} {
+		for _, command := range []string{"convert warc", "repair"} {
+			t.Run(filepath.Base(input)+"/"+command, func(t *testing.T) {
+				out := t.TempDir()
+				args := append(strings.Fields(command), "--one-to-one", "--compress=false", "--min-disk-free=0", "--output-dir", out, input)
+				if err := executeCaptureCommand(t, args...); err == nil {
+					t.Fatal("unresolved record error was not reported")
+				}
+				data, err := os.ReadFile(filepath.Join(out, filepath.Base(input)))
+				if command == "convert warc" {
+					if !os.IsNotExist(err) {
+						t.Fatalf("conversion published invalid records: %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if input == missingDate && bytes.Contains(data, []byte("\r\nWARC-Date:")) {
+					t.Fatal("repair inserted the fallback date into the record")
+				}
+			})
+		}
+	}
+}

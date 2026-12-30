@@ -1,7 +1,7 @@
 // Copyright 2026 National Library of Norway.
 // SPDX-License-Identifier: Apache-2.0
 
-package flag
+package repair
 
 import (
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/nationallibraryofnorway/gowarc/v7"
+	"github.com/nationallibraryofnorway/warchaeology/v10/cmd/internal/flag"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -29,14 +30,14 @@ var categories = []struct {
 	{gowarc.RepairWarcFields, "repair embedded WARC fields", gowarc.WithFixWarcFieldsBlockErrors},
 }
 
-// RepairSelection is empty for unrestricted repair.
-type RepairSelection map[gowarc.RepairCategory]bool
+// selection is empty for unrestricted repair.
+type selection map[gowarc.RepairCategory]bool
 
-func (s RepairSelection) Has(c gowarc.RepairCategory) bool {
+func (s selection) Has(c gowarc.RepairCategory) bool {
 	return len(s) == 0 || s[c] || c == gowarc.RepairLegacyChunkedDigest && s[gowarc.RepairIncorrectDigests]
 }
 
-func (s RepairSelection) String() string {
+func (s selection) String() string {
 	if len(s) == 0 {
 		return "all"
 	}
@@ -49,7 +50,7 @@ func (s RepairSelection) String() string {
 	return strings.Join(names, ",")
 }
 
-func (s RepairSelection) Options() []gowarc.WarcRecordOption {
+func (s selection) Options() []gowarc.WarcRecordOption {
 	opts := []gowarc.WarcRecordOption{gowarc.WithRepairReporting()}
 	for _, c := range categories {
 		opts = append(opts, c.option(s.Has(c.name)))
@@ -57,7 +58,7 @@ func (s RepairSelection) Options() []gowarc.WarcRecordOption {
 	return opts
 }
 
-func AddOnlyFlag(cmd *cobra.Command) {
+func addOnlyFlag(cmd *cobra.Command) {
 	var names []string
 	for _, c := range categories {
 		names = append(names, string(c.name))
@@ -88,16 +89,16 @@ func CheckNullSelection(flags *pflag.FlagSet) error {
 	return nil
 }
 
-func ReadSelection(cmd *cobra.Command) (RepairSelection, error) {
+func readSelection(cmd *cobra.Command) (selection, error) {
 	// An empty selection must never default to unrestricted repair.
-	if !Explicit(cmd, "only") {
+	if !flag.Explicit(cmd, "only") {
 		return nil, nil
 	}
 	groups := viper.GetStringSlice("only")
 	if raw, ok := viper.Get("only").(string); ok {
 		groups = []string{raw}
 	}
-	s := RepairSelection{}
+	s := selection{}
 	for _, group := range groups {
 		for name := range strings.SplitSeq(group, ",") {
 			key := gowarc.RepairCategory(strings.TrimSpace(name))
@@ -118,7 +119,7 @@ func ReadSelection(cmd *cobra.Command) (RepairSelection, error) {
 	if s[gowarc.RepairIncorrectDigests] {
 		delete(s, gowarc.RepairLegacyChunkedDigest)
 	}
-	if viper.GetBool(StrictValidation) || viper.GetBool(LenientValidation) || viper.GetBool(Force) {
+	if viper.GetBool(flag.StrictValidation) || viper.GetBool(flag.LenientValidation) || viper.GetBool(flag.Force) {
 		return nil, errors.New("--only conflicts with --strict, --lenient and --force")
 	}
 	return s, nil
@@ -126,7 +127,7 @@ func ReadSelection(cmd *cobra.Command) (RepairSelection, error) {
 
 // RequestedPayloadRepair identifies explicit digest work blocked by raw fallback.
 // Field edits and digest repairs can be selected independently.
-func (s RepairSelection) RequestedPayloadRepair(r gowarc.WarcRecord) gowarc.RepairCategory {
+func (s selection) RequestedPayloadRepair(r gowarc.WarcRecord) gowarc.RepairCategory {
 	h := r.WarcHeader()
 	if len(s) == 0 || h.Has(gowarc.WarcSegmentNumber) || r.Type() == gowarc.Revisit || r.Type() == gowarc.Continuation {
 		return ""
@@ -148,7 +149,7 @@ func (s RepairSelection) RequestedPayloadRepair(r gowarc.WarcRecord) gowarc.Repa
 }
 
 // Classify returns the operation responsible for an unresolved finding.
-func (s RepairSelection) Classify(r gowarc.WarcRecord, err error) gowarc.RepairCategory {
+func (s selection) Classify(r gowarc.WarcRecord, err error) gowarc.RepairCategory {
 	h := r.WarcHeader()
 	switch e := err.(type) {
 	case *gowarc.RawBlockFallbackError:
@@ -180,6 +181,6 @@ func (s RepairSelection) Classify(r gowarc.WarcRecord, err error) gowarc.RepairC
 	return "validation"
 }
 
-func (s RepairSelection) ChangesDigests() bool {
+func (s selection) ChangesDigests() bool {
 	return len(s) == 0 || s.Has(gowarc.RepairLegacyChunkedDigest) || s.Has(gowarc.RepairMissingDigests) || s.Has(gowarc.RepairWarcFields) || s.Has(gowarc.RepairSyntax)
 }
